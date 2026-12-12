@@ -6,6 +6,7 @@ from pathlib import Path
 
 from core.manual_subtitle import WHISPER_SRC_SRT, SrtBlock, read_srt, srt_time
 from core.utils.config_utils import load_key
+from core.utils.transcript_cleanup import collapse_repetitions, strip_broken_chars
 from core.utils.models import _VOCAL_AUDIO_FILE
 
 DEFAULT_GPU_PRECISION = "int8_float32"
@@ -108,12 +109,13 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
                     segments, _ = model.transcribe(
                         audio[sample:round(stop * rate)], language=language,
                         beam_size=4, vad_filter=False, condition_on_previous_text=False,
+                        no_repeat_ngram_size=10,
                         word_timestamps=True,
                     )
                     for segment in segments:
                         a = max(cursor, offset + segment.start)
                         b = min(stop, offset + segment.end)
-                        text = segment.text.strip()
+                        text = collapse_repetitions(strip_broken_chars(segment.text)).strip()
                         if not text or b - a < 0.15 or segment.avg_logprob < -1:
                             continue
                         if not any(min(b, y) - max(a, x) >= 0.15 for x, y in regions):

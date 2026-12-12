@@ -106,7 +106,13 @@ def transcribe_audio(raw_audio_file, vocal_audio_file, start, end, *, language=N
         rprint(f"[green]📥 Using WHISPER model from HuggingFace:[/green] {model_name} ...")
 
     vad_options = {"vad_onset": 0.500,"vad_offset": 0.363}
-    asr_options = {"temperatures": [0],"initial_prompt": "",}
+    # no_repeat_ngram_size stops repetition loops ("妖怪妖怪…×50") that also
+    # swallow the speech after them. Batched WhisperX ignores temperature
+    # fallback, so this is the loop guard that actually applies. 10 was tested
+    # on a 52-min Japanese live video: 6 altered normal speech, 15 still left
+    # loops, 10 fixed both loops, kept a phrase said twice in a row, and left
+    # normal speech identical.
+    asr_options = {"temperatures": [0], "initial_prompt": "", "no_repeat_ngram_size": 10}
     whisper_language = None if 'auto' in WHISPER_LANGUAGE else WHISPER_LANGUAGE
     rprint("[bold yellow] You can ignore warning of `Model was trained with torch 1.10.0+cu102, yours is 2.0.0+cu118...`[/bold yellow]")
     model = whisperx.load_model(model_name, device, compute_type=compute_type, language=whisper_language, vad_options=vad_options, asr_options=asr_options, download_root=MODEL_DIR)

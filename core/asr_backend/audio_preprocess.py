@@ -11,6 +11,7 @@ from core.utils.chinese_conversion import (
     to_traditional_chinese,
 )
 from core.utils.models import *
+from core.utils.transcript_cleanup import repeated_token_indexes, strip_broken_chars
 from pydub import AudioSegment
 from pydub.silence import detect_silence
 from pydub.utils import mediainfo
@@ -178,6 +179,10 @@ def process_transcription(result: Dict) -> pd.DataFrame:
 def save_results(df: pd.DataFrame):
     os.makedirs('output/log', exist_ok=True)
 
+    # Drop U+FFFD left by multi-byte characters split across Whisper tokens
+    df = df.copy()
+    df['text'] = df['text'].astype(str).map(strip_broken_chars)
+
     # Remove rows where 'text' is empty
     initial_rows = len(df)
     df = df[df['text'].str.len() > 0]
@@ -190,6 +195,13 @@ def save_results(df: pd.DataFrame):
     if not long_words.empty:
         rprint(f"[yellow]⚠️ Warning: Detected {len(long_words)} word(s) longer than 30 characters. These will be removed.[/yellow]")
         df = df[df['text'].str.len() <= 30]
+
+    # Cut Whisper repetition loops ("妖怪妖怪妖怪…") back to a couple of repeats
+    df = df.reset_index(drop=True)
+    looped = repeated_token_indexes(df['text'].tolist())
+    if looped:
+        df = df.drop(index=sorted(looped)).reset_index(drop=True)
+        rprint(f"[yellow]🔁 Removed {len(looped)} repeated word(s) from Whisper repetition loops.[/yellow]")
 
     if should_convert_source_to_traditional():
         df['text'] = df['text'].apply(to_traditional_chinese)

@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 
 CACHE_ROOT = Path("runtime/transcription_cache")
 # Bump when local transcription or audio preparation changes its output format.
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: no_repeat_ngram_size=10 loop guard
 
 
 def cache_folder(video_file, raw_audio, vocal_audio, settings):
