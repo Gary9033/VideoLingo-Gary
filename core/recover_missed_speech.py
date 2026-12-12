@@ -4,7 +4,9 @@ import argparse
 import csv
 from pathlib import Path
 
-from core.manual_subtitle import WHISPER_SRC_SRT, SrtBlock, read_srt, srt_time
+from core.manual_subtitle import (
+    WHISPER_SRC_SRT, polish_timing, read_srt, srt_time, write_timed_srt,
+)
 from core.utils.config_utils import load_key
 from core.utils.transcript_cleanup import collapse_repetitions, strip_broken_chars
 from core.utils.models import _VOCAL_AUDIO_FILE
@@ -43,7 +45,7 @@ def _find_gaps(subtitles, speech, start, end):
             break
 
 
-def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION):
+def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION, align=True):
     """Transcribe speech the source SRT does not cover.
 
     Returns (suggestions, report): suggestions are (start, end, text) tuples,
@@ -79,7 +81,7 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
     ]
     gaps = list(_find_gaps(subtitles, speech, start, end))
     print(f"找到 {len(gaps)} 段待補轉空窗。", flush=True)
-    suggestions, report = [], []
+    suggestions, report, windows = [], [], []
     if gaps:
         if device == "auto":
             device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
@@ -121,10 +123,62 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
                         if not any(min(b, y) - max(a, x) >= 0.15 for x, y in regions):
                             continue
                         suggestions.append((a, b, text))
+                        windows.append((left, right))
                         count += 1
                 cursor = stop
             report.append((srt_time(left), srt_time(right), count))
+        del model
+        if align and suggestions:
+            suggestions = _align(
+                suggestions, windows, audio,
+                language or load_key("whisper.detected_language"), device,
+            )
     return suggestions, report
+
+
+ALIGN_SLACK = 0.5  # seconds an aligned edge may move outside the Whisper guess
+
+
+def _align(suggestions, windows, audio, language, device):
+    """Refine each line's edges with the wav2vec2 forced alignment the main
+    transcription uses; Whisper's own timestamps drift by a few tenths.
+
+    Each line is aligned in its Whisper span widened by ALIGN_SLACK, kept
+    inside its subtitle gap so neighbouring lines' speech is never searched."""
+    import whisperx
+
+    print("用強制對齊校正補進句子的時間…", flush=True)
+    try:
+        model, metadata = whisperx.load_align_model(language_code=language, device=device)
+    except Exception as error:  # no alignment model for this language
+        print(f"略過時間校正：{error}", flush=True)
+        return suggestions
+    aligned = []
+    for i, ((a, b, text), (left, right)) in enumerate(zip(suggestions, windows)):
+        # Lines from the same gap bound each other as well.
+        if i > 0 and windows[i - 1] == windows[i]:
+            left = max(left, suggestions[i - 1][1])
+        if i + 1 < len(suggestions) and windows[i + 1] == windows[i]:
+            right = min(right, suggestions[i + 1][0])
+        lo, hi = max(left, a - ALIGN_SLACK), min(right, b + ALIGN_SLACK)
+        try:
+            result = whisperx.align(
+                [{"start": lo, "end": hi, "text": text}], model, metadata, audio, device,
+                return_char_alignments=False,
+            )
+            words = [w for s in result["segments"] for w in s.get("words", []) if "start" in w]
+        except Exception:
+            words = []
+        if words:
+            a2 = min(w["start"] for w in words)
+            b2 = max(w["end"] for w in words)
+            if lo <= a2 < b2 <= hi:
+                # wav2vec2 pins the onset precisely but ends a held note at
+                # its first frame; keep the later end so text never leaves early.
+                a, b = a2, max(b, b2)
+        aligned.append((a, b, text))
+    del model
+    return aligned
 
 
 def write_report(suggestions, report):
@@ -153,15 +207,11 @@ def insert_into_srt(suggestions, path=WHISPER_SRC_SRT):
     if should_convert_source_to_traditional():
         suggestions = [(a, b, to_traditional_chinese(text)) for a, b, text in suggestions]
     blocks = [
-        (_seconds(block.timestamp.split(" --> ")[0]), block.timestamp, block.text)
+        (*map(_seconds, block.timestamp.split(" --> ")), block.text)
         for block in read_srt(path)
     ]
-    blocks += [(a, f"{srt_time(a)} --> {srt_time(b)}", text) for a, b, text in suggestions]
-    blocks.sort(key=lambda item: item[0])
-    merged = [SrtBlock(i, timestamp, text) for i, (_, timestamp, text) in enumerate(blocks, 1)]
-    with path.open("w", encoding="utf-8", newline="\n") as file:
-        for block in merged:
-            file.write(f"{block.index}\n{block.timestamp}\n{block.text}\n\n")
+    # Same timing rules as the generated SRT: no flicker, no too-short lines.
+    write_timed_srt(polish_timing(blocks + list(suggestions)), path)
     return len(suggestions)
 
 

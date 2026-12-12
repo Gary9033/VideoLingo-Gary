@@ -132,15 +132,71 @@ def _safe_word_end_indexes(tokens: list[dict], language: str, joiner: str) -> se
     return safe_indexes or set(range(len(tokens)))
 
 
+# A token's end runs on through any silence after it (WhisperX joins each
+# character to the next), so a pause shows up as an over-long token as well
+# as a gap. TYPICAL_TOKEN is the most a token takes when nobody pauses.
+TYPICAL_TOKEN = 0.6
+PAUSE_BREAK = 0.8  # a pause this long ends the subtitle on its own
+MIN_PAUSE = 0.25  # shortest pause worth preferring over a later word end
+LOOKAHEAD = 3  # tokens a subtitle may run over its limit to end a sentence
+
+
+def _pause_after(tokens: list[dict], index: int) -> float:
+    token = tokens[index]
+    gap = tokens[index + 1]["start"] - token["end"] if index + 1 < len(tokens) else 0.0
+    stretch = token["end"] - token["start"] - TYPICAL_TOKEN
+    return max(gap, 0.0) + max(stretch, 0.0)
+
+
 def _choose_split_index(
-    safe_indexes: set[int], start_index: int, current_index: int
+    safe_indexes: set[int],
+    start_index: int,
+    current_index: int,
+    tokens: list[dict] | None = None,
+    max_words: int = 12,
 ) -> int:
+    """Where to cut a subtitle that hit the length or duration limit: at the
+    longest pause after a word end, else at the last word end."""
     candidates = [
         index for index in safe_indexes if start_index <= index <= current_index
     ]
-    if candidates:
-        return max(candidates)
-    return current_index
+    if not candidates:
+        return current_index
+    if tokens is not None:
+        shortest = start_index + max(1, max_words // 3) - 1
+        paused = [
+            (_pause_after(tokens, index), index)
+            for index in candidates
+            if index >= shortest and _pause_after(tokens, index) >= MIN_PAUSE
+        ]
+        if paused:
+            return max(paused)[1]
+    return max(candidates)
+
+
+MIN_DISPLAY = 1.0  # shortest time a subtitle stays on screen
+GAP_FILL = 1.0  # shorter blanks between subtitles are closed (no flicker)
+
+
+def polish_timing(
+    blocks: list[tuple[float, float, str]],
+) -> list[tuple[float, float, str]]:
+    """Keep short subtitles readable and remove flicker between neighbours,
+    never letting one subtitle run into the next."""
+    ordered = sorted(blocks, key=lambda block: block[0])
+    polished = []
+    for i, (start, end, text) in enumerate(ordered):
+        following = ordered[i + 1][0] if i + 1 < len(ordered) else None
+        if following is not None and end > following:
+            end = following
+        if end - start < MIN_DISPLAY:
+            end = start + MIN_DISPLAY
+            if following is not None:
+                end = min(end, following)
+        if following is not None and 0 < following - end < GAP_FILL:
+            end = following
+        polished.append((start, max(end, start), text))
+    return polished
 
 
 def _flush_block(
@@ -151,7 +207,11 @@ def _flush_block(
     text = joiner.join(word["text"].strip().strip('"') for word in words).strip()
     if should_convert_source_to_traditional():
         text = to_traditional_chinese(text)
-    if text:
+    if text and blocks and all(not char.isalnum() for char in text):
+        # A lone "?" or "。" belongs to the line before it.
+        start, _, previous = blocks[-1]
+        blocks[-1] = (start, words[-1]["end"], previous + text)
+    elif text:
         blocks.append((words[0]["start"], words[-1]["end"], text))
 
 
@@ -189,36 +249,55 @@ def generate_whisper_src_srt(
     while current_index < len(tokens):
         duration = tokens[current_index]["end"] - tokens[start_index]["start"]
         token_count = current_index - start_index + 1
-        plain = tokens[current_index]["text"].strip('"')
-        should_split = (
-            token_count >= max_words
-            or duration >= max_duration
-            or plain.endswith(sentence_end)
-        )
 
-        if should_split:
-            if plain.endswith(sentence_end):
-                split_index = current_index
-            else:
+        def natural_break(index: int) -> bool:
+            # Whisper often leaves Japanese unpunctuated: a clear pause after
+            # a word end is the sentence boundary then.
+            return tokens[index]["text"].strip('"').endswith(sentence_end) or (
+                index in safe_indexes and _pause_after(tokens, index) >= PAUSE_BREAK
+            )
+
+        if natural_break(current_index):
+            split_index = current_index
+        elif token_count >= max_words or duration >= max_duration:
+            # A sentence ending a few tokens later is better than leaving its
+            # last syllable ("か?") alone on screen.
+            split_index = next(
+                (
+                    index
+                    for index in range(
+                        current_index + 1,
+                        min(current_index + 1 + LOOKAHEAD, len(tokens)),
+                    )
+                    if natural_break(index)
+                ),
+                None,
+            )
+            if split_index is None:
                 split_index = _choose_split_index(
-                    safe_indexes, start_index, current_index
+                    safe_indexes, start_index, current_index, tokens, max_words
                 )
-            _flush_block(blocks, tokens[start_index : split_index + 1], joiner)
-            start_index = split_index + 1
-            current_index = start_index
+        else:
+            current_index += 1
             continue
 
-        current_index += 1
+        _flush_block(blocks, tokens[start_index : split_index + 1], joiner)
+        start_index = split_index + 1
+        current_index = start_index
 
     if start_index < len(tokens):
         _flush_block(blocks, tokens[start_index:], joiner)
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8", newline="\n") as file:
-        for index, (start, end, text) in enumerate(blocks, 1):
-            file.write(f"{index}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n\n")
+    write_timed_srt(polish_timing(blocks), output_path)
 
     return output_path
+
+
+def write_timed_srt(blocks: list[tuple[float, float, str]], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as file:
+        for index, (start, end, text) in enumerate(blocks, 1):
+            file.write(f"{index}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n\n")
 
 
 def parse_srt(content: str) -> list[SrtBlock]:
