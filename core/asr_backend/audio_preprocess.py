@@ -1,3 +1,4 @@
+import math
 import os, subprocess
 import pandas as pd
 from typing import Dict, List, Tuple
@@ -13,6 +14,9 @@ from pydub.silence import detect_silence
 from pydub.utils import mediainfo
 from rich import print as rprint
 
+RAW_AUDIO_SAMPLE_RATE = 32000
+RAW_AUDIO_BITRATE = '128k'
+
 def _ffmpeg_has_encoder(encoder_name: str) -> bool:
     """Check if the current ffmpeg installation supports a given audio encoder."""
     try:
@@ -26,6 +30,12 @@ def _ffmpeg_has_encoder(encoder_name: str) -> bool:
 def normalize_audio_volume(audio_path, output_path, target_db = -20.0, format = "wav"):
     audio = AudioSegment.from_file(audio_path)
     change_in_dBFS = target_db - audio.dBFS
+    # Quiet speech with isolated loud peaks can clip when raised to target loudness.
+    headroom = -1.0 - audio.max_dBFS
+    if not math.isfinite(change_in_dBFS) or not math.isfinite(headroom):
+        change_in_dBFS = 0.0
+    else:
+        change_in_dBFS = min(change_in_dBFS, headroom)
     normalized_audio = audio.apply_gain(change_in_dBFS)
     normalized_audio.export(output_path, format=format)
     rprint(f"[green]✅ Audio normalized from {audio.dBFS:.1f}dB to {target_db:.1f}dB[/green]")
@@ -38,8 +48,9 @@ def convert_video_to_audio(video_file: str):
         if _ffmpeg_has_encoder('libmp3lame'):
             cmd = [
                 'ffmpeg', '-y', '-i', video_file, '-vn',
-                '-c:a', 'libmp3lame', '-b:a', '32k',
-                '-ar', '16000', '-ac', '1',
+                '-af', 'aresample=async=1:first_pts=0',
+                '-c:a', 'libmp3lame', '-b:a', RAW_AUDIO_BITRATE,
+                '-ar', str(RAW_AUDIO_SAMPLE_RATE), '-ac', '1',
                 '-metadata', 'encoding=UTF-8', _RAW_AUDIO_FILE
             ]
         else:
@@ -50,7 +61,8 @@ def convert_video_to_audio(video_file: str):
             rprint("[yellow]⚠️ libmp3lame not found in ffmpeg, falling back to WAV (PCM) encoding[/yellow]")
             cmd = [
                 'ffmpeg', '-y', '-i', video_file, '-vn',
-                '-c:a', 'pcm_s16le', '-ar', '16000', '-ac', '1',
+                '-af', 'aresample=async=1:first_pts=0',
+                '-c:a', 'pcm_s16le', '-ar', str(RAW_AUDIO_SAMPLE_RATE), '-ac', '1',
                 '-f', 'wav', _RAW_AUDIO_FILE
             ]
         subprocess.run(cmd, check=True, stderr=subprocess.PIPE)
