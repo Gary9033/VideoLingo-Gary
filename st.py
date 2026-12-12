@@ -13,6 +13,7 @@ _configure_utf8_console()
 import streamlit as st
 from core.st_utils.imports_and_utils import *
 from core.st_utils.task_runner import TaskRunner
+from core.st_utils.isolated_step import isolated
 from core.st_utils.theme import STAR_BUTTON, apply_theme, render_hero, section_header
 from core.manual_subtitle import (
     SrtValidationError,
@@ -221,18 +222,18 @@ def _task_control_panel(runner_key: str):
 def _get_whisper_srt_steps():
     """Return steps that generate the source SRT without calling the LLM."""
     steps = [
-        (t("WhisperX word-level transcription"), _2_asr.transcribe),
+        (t("WhisperX word-level transcription"), isolated(_2_asr.transcribe)),
         (
             t("Generate Whisper source SRT"),
             generate_whisper_src_srt,
         ),
-        ("掃描漏聽的段落並補進原文 SRT", recover_into_source_srt),
+        ("掃描漏聽的段落並補進原文 SRT", isolated(recover_into_source_srt)),
     ]
     return steps
 
 
 def _get_missed_speech_steps():
-    return [("掃描漏聽的段落並補進原文 SRT", recover_into_source_srt)]
+    return [("掃描漏聽的段落並補進原文 SRT", isolated(recover_into_source_srt))]
 
 
 def _missed_speech_result():

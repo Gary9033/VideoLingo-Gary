@@ -15,6 +15,8 @@ import traceback
 from dataclasses import dataclass, field
 from typing import Callable
 
+from core.st_utils.isolated_step import IsolatedStep, StepStopped
+
 
 # All browser sessions on this server share the same output directory.
 _runners: dict[str, TaskRunner] = {}
@@ -139,10 +141,17 @@ class TaskRunner:
                         return
                     self.current_step = i
                     self.current_label = label
-                func()
+                if isinstance(func, IsolatedStep):
+                    # Runs in a child process, so a stop can end it right away.
+                    func(self._stop_event)
+                else:
+                    func()
 
             with self._lock:
                 self.state = "stopped" if self._stop_event.is_set() else "completed"
+        except StepStopped:
+            with self._lock:
+                self.state = "stopped"
         except Exception as e:
             traceback.print_exc()
             with self._lock:
