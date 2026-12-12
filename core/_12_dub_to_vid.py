@@ -7,6 +7,7 @@ import numpy as np
 from rich.console import Console
 
 from core._1_ytdlp import find_video_files
+from core._7_sub_into_vid import NVENC_VIDEO_ARGS
 from core.asr_backend.audio_preprocess import normalize_audio_volume
 from core.utils import *
 from core.utils.models import *
@@ -106,7 +107,7 @@ def merge_video_audio():
 
     if load_key("ffmpeg_gpu"):
         rprint("[bold green]Using GPU acceleration...[/bold green]")
-        cmd.extend(['-map', '[v]', '-map', '[a]', '-c:v', 'h264_nvenc'])
+        cmd.extend(['-map', '[v]', '-map', '[a]', *NVENC_VIDEO_ARGS])
     else:
         cmd.extend(['-map', '[v]', '-map', '[a]'])
     
