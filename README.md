@@ -1,14 +1,23 @@
 <div align="center">
 
-<img src="/docs/logo.png" alt="VideoLingo Logo" height="140">
+<img src="/docs/banner.svg" alt="VideoLingo: transcribe with Whisper, bring your own translation, and burn in single-line subtitles" width="100%">
 
-# Connect the World, Frame by Frame
-
-<a href="https://trendshift.io/repositories/12200" target="_blank"><img src="https://trendshift.io/api/badge/repositories/12200" alt="Huanshere%2FVideoLingo | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+**This project is derived from [Huanshere/VideoLingo](https://github.com/Huanshere/VideoLingo).**
 
 [**English**](/README.md)｜[**简体中文**](/translations/README.zh.md)｜[**繁體中文**](/translations/README.zh-TW.md)｜[**日本語**](/translations/README.ja.md)｜[**Español**](/translations/README.es.md)｜[**Русский**](/translations/README.ru.md)｜[**Français**](/translations/README.fr.md)
 
 </div>
+
+> [!NOTE]
+> This is [Gary9033/VideoLingo-Gary](https://github.com/Gary9033/VideoLingo-Gary), a modified version of VideoLingo. What is different here:
+>
+> - **Manual subtitle workflow.** WhisperX transcribes the video into a source SRT. You translate it yourself, upload the translated SRT with the same indexes and timestamps, and VideoLingo burns it into the video. The built-in LLM translation settings are hidden.
+> - **Redesigned Streamlit UI** with a J-pop, CD-packaging look and a wide two-column layout.
+> - **Audio extraction** with improved timing and quality.
+>
+> The rest of this README comes from the original project and may not match this version exactly. The language links above lead to the original project's translations.
+
+<img src="/docs/steps.svg" alt="Workflow: 1 download or upload a video, 2 transcribe and add your subtitles, 3 dub it (optional)" width="100%">
 
 ## 🌟 Overview ([Try VL Now!](https://videolingo.io))
 
@@ -101,8 +110,8 @@ Meet any problem? Chat with our free online AI agent [**here**](https://share.fa
 1. Clone the repository
 
 ```bash
-git clone https://github.com/Huanshere/VideoLingo.git
-cd VideoLingo
+git clone https://github.com/Gary9033/VideoLingo-Gary.git
+cd VideoLingo-Gary
 ```
 
 2. One-command setup (installs uv + Python 3.10 + all dependencies)
@@ -130,8 +139,8 @@ Or double-click `OneKeyStart_uv.bat` on Windows.
 1. Clone the repository
 
 ```bash
-git clone https://github.com/Huanshere/VideoLingo.git
-cd VideoLingo
+git clone https://github.com/Gary9033/VideoLingo-Gary.git
+cd VideoLingo-Gary
 ```
 
 2. Install dependencies (requires `python=3.10`)
@@ -182,11 +191,13 @@ For detailed installation, API configuration, and batch mode instructions, pleas
 
 ## 📄 License
 
-This project is licensed under the Apache 2.0 License. Special thanks to the following open source projects for their contributions:
+This project is licensed under the Apache 2.0 License. It is derived from [Huanshere/VideoLingo](https://github.com/Huanshere/VideoLingo), and the changes made in this version are listed at the top of this README. Special thanks to the following open source projects for their contributions:
 
 [whisperX](https://github.com/m-bain/whisperX), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [json_repair](https://github.com/mangiucugna/json_repair), [BELLE](https://github.com/LianjiaTech/BELLE)
 
 ## 📬 Contact Me
+
+For problems with this modified version, open an [issue on Gary9033/VideoLingo-Gary](https://github.com/Gary9033/VideoLingo-Gary/issues). The contacts below belong to the original author:
 
 - Submit [Issues](https://github.com/Huanshere/VideoLingo/issues) or [Pull Requests](https://github.com/Huanshere/VideoLingo/pulls) on GitHub
 - DM me on Twitter: [@Huanshere](https://twitter.com/Huanshere)

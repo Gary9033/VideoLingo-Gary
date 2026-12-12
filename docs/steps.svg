@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="120" viewBox="0 0 1280 120" role="img" aria-label="Workflow: 1 download or upload a video, 2 transcribe and add your subtitles, 3 dub it (optional)">
+  <rect width="1280" height="120" rx="14" fill="#EEF0EA"/>
+  <g font-family="'Noto Sans','Segoe UI',Helvetica,Arial,sans-serif" font-size="22" font-weight="700" fill="#1C1F3A">
+    <g transform="translate(60 60)">
+      <g transform="rotate(-8)"><circle r="30" fill="#FF6B2C" stroke="#1C1F3A" stroke-width="4"/>
+      <text y="11" text-anchor="middle" font-family="'Dela Gothic One','Arial Black',Arial,sans-serif" font-size="30" font-weight="900">1</text></g>
+      <text x="48" y="9">Download or upload a video</text>
+    </g>
+    <g transform="translate(490 60)">
+      <g transform="rotate(-8)"><circle r="30" fill="#2E4BF0" stroke="#1C1F3A" stroke-width="4"/>
+      <text y="11" text-anchor="middle" fill="#FFFFFF" font-family="'Dela Gothic One','Arial Black',Arial,sans-serif" font-size="30" font-weight="900">2</text></g>
+      <text x="48" y="9">Transcribe, add your subtitles</text>
+    </g>
+    <g transform="translate(980 60)">
+      <g transform="rotate(-8)"><circle r="30" fill="#F2559A" stroke="#1C1F3A" stroke-width="4"/>
+      <text y="11" text-anchor="middle" font-family="'Dela Gothic One','Arial Black',Arial,sans-serif" font-size="30" font-weight="900">3</text></g>
+      <text x="48" y="9">Dub it (optional)</text>
+    </g>
+  </g>
+</svg>
