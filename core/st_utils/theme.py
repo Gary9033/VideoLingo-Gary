@@ -240,6 +240,9 @@ THEME_CSS = """
 
 /* ── Sidebar ──────────────────────────────────────── */
 [data-testid="stSidebar"][aria-expanded="true"] { border-right: 6px solid var(--vl-obi); }
+/* Drag handle on the sidebar edge: show it on hover so it can be found */
+[data-testid="stSidebar"] [class*="e6f82ta3"]:hover,
+[data-testid="stSidebar"] [class*="e6f82ta3"]:active { background: rgba(255,107,44,0.35); }
 [data-testid="stSidebar"] [data-testid="stExpander"] details {
     background: var(--vl-card);
     border: 1.5px solid var(--vl-ink);

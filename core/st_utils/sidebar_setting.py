@@ -92,9 +92,9 @@ def _search_models(search_term, **kwargs):
 def page_setting():
     # Widen the sidebar slightly to accommodate the model searchbox
     st.markdown(
-        # Only when open: a forced width on the collapsed sidebar pushes the
-        # expand arrow ~420px into the page.
-        """<style>[data-testid="stSidebar"][aria-expanded="true"] {min-width: 420px; max-width: 420px;}</style>""",
+        # Only a floor, so the edge handle can still drag it wider; only when
+        # open, or the collapsed sidebar pushes the expand arrow into the page.
+        """<style>[data-testid="stSidebar"][aria-expanded="true"] {min-width: 340px;}</style>""",
         unsafe_allow_html=True,
     )
 
