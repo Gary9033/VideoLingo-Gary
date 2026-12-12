@@ -3,6 +3,10 @@ import pandas as pd
 from typing import Dict, List, Tuple
 from pydub import AudioSegment
 from core.utils import *
+from core.utils.chinese_conversion import (
+    should_convert_chinese_to_traditional,
+    to_traditional_chinese,
+)
 from core.utils.models import *
 from pydub import AudioSegment
 from pydub.silence import detect_silence
@@ -172,6 +176,10 @@ def save_results(df: pd.DataFrame):
     if not long_words.empty:
         rprint(f"[yellow]⚠️ Warning: Detected {len(long_words)} word(s) longer than 30 characters. These will be removed.[/yellow]")
         df = df[df['text'].str.len() <= 30]
+
+    if should_convert_chinese_to_traditional():
+        df['text'] = df['text'].apply(to_traditional_chinese)
+        rprint("[green]🈶 Converted Chinese transcription to Traditional Chinese with OpenCC.[/green]")
     
     df['text'] = df['text'].apply(lambda x: f'"{x}"')
     df.to_excel(_2_CLEANED_CHUNKS, index=False)

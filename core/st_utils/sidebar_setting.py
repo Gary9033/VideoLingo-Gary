@@ -1,7 +1,6 @@
 import streamlit as st
 import requests
 from translations.translations import translate as t
-from translations.translations import DISPLAY_LANGUAGES
 from core.utils import *
 
 
@@ -11,6 +10,51 @@ def config_input(label, key, help=None, placeholder=None):
     if val != load_key(key):
         update_key(key, val)
     return val
+
+
+def config_number(label, key, min_value=None, max_value=None, step=1, help=None):
+    val = st.number_input(
+        label,
+        value=load_key(key),
+        min_value=min_value,
+        max_value=max_value,
+        step=step,
+        help=help,
+    )
+    if val != load_key(key):
+        update_key(key, val)
+    return val
+
+
+def _ass_color_to_hex(value):
+    """Convert ASS &HBBGGRR or &HAABBGGRR color to Streamlit #RRGGBB."""
+    raw = str(value).strip()
+    if raw.upper().startswith("&H"):
+        raw = raw[2:]
+    raw = raw.zfill(6)
+    rgb = raw[-6:]
+    blue, green, red = rgb[0:2], rgb[2:4], rgb[4:6]
+    return f"#{red}{green}{blue}".upper()
+
+
+def _hex_to_ass_color(hex_value, current_value):
+    """Convert Streamlit #RRGGBB to ASS color, preserving existing alpha if present."""
+    raw_current = str(current_value).strip()
+    current_body = raw_current[2:] if raw_current.upper().startswith("&H") else raw_current
+    alpha = current_body[:-6] if len(current_body) > 6 else ""
+
+    rgb = hex_value.lstrip("#")
+    red, green, blue = rgb[0:2], rgb[2:4], rgb[4:6]
+    return f"&H{alpha}{blue}{green}{red}".upper()
+
+
+def config_color(label, key, help=None):
+    current = load_key(key)
+    picked = st.color_picker(label, value=_ass_color_to_hex(current), help=help)
+    new_value = _hex_to_ass_color(picked, current)
+    if new_value != current:
+        update_key(key, new_value)
+    return new_value
 
 
 def _fetch_model_list(base_url, api_key):
@@ -52,19 +96,10 @@ def page_setting():
         unsafe_allow_html=True,
     )
 
-    display_language = st.selectbox(
-        "Display Language 🌐",
-        options=list(DISPLAY_LANGUAGES.keys()),
-        index=list(DISPLAY_LANGUAGES.values()).index(load_key("display_language")),
-    )
-    if DISPLAY_LANGUAGES[display_language] != load_key("display_language"):
-        update_key("display_language", DISPLAY_LANGUAGES[display_language])
-        st.rerun()
-
     # with st.expander(t("Youtube Settings"), expanded=True):
     #     config_input(t("Cookies Path"), "youtube.cookies_path")
 
-    with st.expander(t("LLM Configuration"), expanded=True):
+    if False:  # LLM settings are hidden for the manual subtitle workflow.
         config_input(t("API_KEY"), "api.key", placeholder=t("Enter your API key"))
         config_input(
             t("BASE_URL"),
@@ -156,26 +191,24 @@ def page_setting():
             update_key("api.llm_support_json", llm_support_json)
             st.rerun()
     with st.expander(t("Subtitles Settings"), expanded=True):
-        c1, c2 = st.columns(2)
-        with c1:
-            langs = {
-                "🇺🇸 English": "en",
-                "🇨🇳 简体中文": "zh",
-                "🇪🇸 Español": "es",
-                "🇷🇺 Русский": "ru",
-                "🇫🇷 Français": "fr",
-                "🇩🇪 Deutsch": "de",
-                "🇮🇹 Italiano": "it",
-                "🇯🇵 日本語": "ja",
-            }
-            lang = st.selectbox(
-                t("Recog Lang"),
-                options=list(langs.keys()),
-                index=list(langs.values()).index(load_key("whisper.language")),
-            )
-            if langs[lang] != load_key("whisper.language"):
-                update_key("whisper.language", langs[lang])
-                st.rerun()
+        langs = {
+            "🇺🇸 English": "en",
+            "🇨🇳 简体中文": "zh",
+            "🇪🇸 Español": "es",
+            "🇷🇺 Русский": "ru",
+            "🇫🇷 Français": "fr",
+            "🇩🇪 Deutsch": "de",
+            "🇮🇹 Italiano": "it",
+            "🇯🇵 日本語": "ja",
+        }
+        lang = st.selectbox(
+            t("Recog Lang"),
+            options=list(langs.keys()),
+            index=list(langs.values()).index(load_key("whisper.language")),
+        )
+        if langs[lang] != load_key("whisper.language"):
+            update_key("whisper.language", langs[lang])
+            st.rerun()
 
         runtime = st.selectbox(
             t("WhisperX Runtime"),
@@ -192,18 +225,6 @@ def page_setting():
             config_input(t("WhisperX 302ai API"), "whisper.whisperX_302_api_key")
         if runtime == "elevenlabs":
             config_input(("ElevenLabs API"), "whisper.elevenlabs_api_key")
-
-        with c2:
-            target_language = st.text_input(
-                t("Target Lang"),
-                value=load_key("target_language"),
-                help=t(
-                    "Input any language in natural language, as long as llm can understand"
-                ),
-            )
-            if target_language != load_key("target_language"):
-                update_key("target_language", target_language)
-                st.rerun()
 
         demucs = st.toggle(
             t("Vocal separation enhance"),
@@ -226,6 +247,46 @@ def page_setting():
         if burn_subtitles != load_key("burn_subtitles"):
             update_key("burn_subtitles", burn_subtitles)
             st.rerun()
+
+        st.markdown("**字幕樣式**")
+        style_col1, style_col2 = st.columns(2)
+        with style_col1:
+            config_number("原文字幕大小", "subtitle_style.source_font_size", 8, 80)
+            config_input("原文字幕字體", "subtitle_style.source_font_name")
+            config_color("原文字幕顏色", "subtitle_style.source_font_color")
+            config_color("原文描邊顏色", "subtitle_style.source_outline_color")
+            config_number(
+                "原文描邊粗細",
+                "subtitle_style.source_outline_width",
+                0,
+                10,
+            )
+            config_color("原文陰影顏色", "subtitle_style.source_shadow_color")
+        with style_col2:
+            config_number(
+                "翻譯字幕大小", "subtitle_style.translated_font_size", 8, 80
+            )
+            config_input("翻譯字幕字體", "subtitle_style.translated_font_name")
+            config_color("翻譯字幕顏色", "subtitle_style.translated_font_color")
+            config_color(
+                "翻譯描邊顏色", "subtitle_style.translated_outline_color"
+            )
+            config_number(
+                "翻譯描邊粗細",
+                "subtitle_style.translated_outline_width",
+                0,
+                10,
+            )
+            config_color(
+                "翻譯背景顏色",
+                "subtitle_style.translated_background_color",
+            )
+            config_number(
+                "翻譯底部距離",
+                "subtitle_style.translated_margin_v",
+                0,
+                300,
+            )
     with st.expander(t("Dubbing Settings"), expanded=True):
         tts_methods = [
             "azure_tts",

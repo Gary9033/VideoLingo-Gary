@@ -30,8 +30,43 @@ TRANS_BACK_COLOR = '&H33000000'
 
 OUTPUT_DIR = "output"
 OUTPUT_VIDEO = f"{OUTPUT_DIR}/output_sub.mp4"
+TEMP_OUTPUT_VIDEO = f"{OUTPUT_DIR}/output_sub.tmp.mp4"
 SRC_SRT = f"{OUTPUT_DIR}/src.srt"
 TRANS_SRT = f"{OUTPUT_DIR}/trans.srt"
+
+
+def subtitle_style(key, default):
+    try:
+        return load_key(f"subtitle_style.{key}")
+    except Exception:
+        return default
+
+
+def get_subtitle_styles():
+    source_font_name = subtitle_style("source_font_name", FONT_NAME)
+    translated_font_name = subtitle_style("translated_font_name", TRANS_FONT_NAME)
+    if platform.system() == 'Linux':
+        source_font_name = 'NotoSansCJK-Regular'
+        translated_font_name = 'NotoSansCJK-Regular'
+    elif platform.system() == 'Darwin':
+        source_font_name = 'Arial Unicode MS'
+        translated_font_name = 'Arial Unicode MS'
+
+    return {
+        "source_font_size": subtitle_style("source_font_size", SRC_FONT_SIZE),
+        "source_font_name": source_font_name,
+        "source_font_color": subtitle_style("source_font_color", SRC_FONT_COLOR),
+        "source_outline_color": subtitle_style("source_outline_color", SRC_OUTLINE_COLOR),
+        "source_outline_width": subtitle_style("source_outline_width", SRC_OUTLINE_WIDTH),
+        "source_shadow_color": subtitle_style("source_shadow_color", SRC_SHADOW_COLOR),
+        "translated_font_size": subtitle_style("translated_font_size", TRANS_FONT_SIZE),
+        "translated_font_name": translated_font_name,
+        "translated_font_color": subtitle_style("translated_font_color", TRANS_FONT_COLOR),
+        "translated_outline_color": subtitle_style("translated_outline_color", TRANS_OUTLINE_COLOR),
+        "translated_outline_width": subtitle_style("translated_outline_width", TRANS_OUTLINE_WIDTH),
+        "translated_background_color": subtitle_style("translated_background_color", TRANS_BACK_COLOR),
+        "translated_margin_v": subtitle_style("translated_margin_v", 27),
+    }
     
 def check_gpu_available():
     try:
@@ -43,6 +78,8 @@ def check_gpu_available():
 def merge_subtitles_to_video():
     video_file = find_video_files()
     os.makedirs(os.path.dirname(OUTPUT_VIDEO), exist_ok=True)
+    if os.path.exists(TEMP_OUTPUT_VIDEO):
+        os.remove(TEMP_OUTPUT_VIDEO)
 
     # Check resolution
     if not load_key("burn_subtitles"):
@@ -51,9 +88,10 @@ def merge_subtitles_to_video():
         # Create a black frame
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-        out = cv2.VideoWriter(OUTPUT_VIDEO, fourcc, 1, (1920, 1080))
+        out = cv2.VideoWriter(TEMP_OUTPUT_VIDEO, fourcc, 1, (1920, 1080))
         out.write(frame)
         out.release()
+        os.replace(TEMP_OUTPUT_VIDEO, OUTPUT_VIDEO)
 
         rprint("[bold green]Placeholder video has been generated.[/bold green]")
         return
@@ -67,17 +105,18 @@ def merge_subtitles_to_video():
     TARGET_HEIGHT = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
     video.release()
     rprint(f"[bold green]Video resolution: {TARGET_WIDTH}x{TARGET_HEIGHT}[/bold green]")
+    style = get_subtitle_styles()
     ffmpeg_cmd = [
         'ffmpeg', '-i', video_file,
         '-vf', (
             f"scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=decrease,"
             f"pad={TARGET_WIDTH}:{TARGET_HEIGHT}:(ow-iw)/2:(oh-ih)/2,"
-            f"subtitles={SRC_SRT}:force_style='FontSize={SRC_FONT_SIZE},FontName={FONT_NAME}," 
-            f"PrimaryColour={SRC_FONT_COLOR},OutlineColour={SRC_OUTLINE_COLOR},OutlineWidth={SRC_OUTLINE_WIDTH},"
-            f"ShadowColour={SRC_SHADOW_COLOR},BorderStyle=1',"
-            f"subtitles={TRANS_SRT}:force_style='FontSize={TRANS_FONT_SIZE},FontName={TRANS_FONT_NAME},"
-            f"PrimaryColour={TRANS_FONT_COLOR},OutlineColour={TRANS_OUTLINE_COLOR},OutlineWidth={TRANS_OUTLINE_WIDTH},"
-            f"BackColour={TRANS_BACK_COLOR},Alignment=2,MarginV=27,BorderStyle=4'"
+            f"subtitles={SRC_SRT}:force_style='FontSize={style['source_font_size']},FontName={style['source_font_name']},"
+            f"PrimaryColour={style['source_font_color']},OutlineColour={style['source_outline_color']},OutlineWidth={style['source_outline_width']},"
+            f"ShadowColour={style['source_shadow_color']},BorderStyle=1',"
+            f"subtitles={TRANS_SRT}:force_style='FontSize={style['translated_font_size']},FontName={style['translated_font_name']},"
+            f"PrimaryColour={style['translated_font_color']},OutlineColour={style['translated_outline_color']},OutlineWidth={style['translated_outline_width']},"
+            f"BackColour={style['translated_background_color']},Alignment=2,MarginV={style['translated_margin_v']},BorderStyle=4'"
         ).encode('utf-8'),
     ]
 
@@ -85,7 +124,7 @@ def merge_subtitles_to_video():
     if ffmpeg_gpu:
         rprint("[bold green]will use GPU acceleration.[/bold green]")
         ffmpeg_cmd.extend(['-c:v', 'h264_nvenc'])
-    ffmpeg_cmd.extend(['-y', OUTPUT_VIDEO])
+    ffmpeg_cmd.extend(['-y', TEMP_OUTPUT_VIDEO])
 
     rprint("🎬 Start merging subtitles to video...")
     start_time = time.time()
@@ -94,13 +133,18 @@ def merge_subtitles_to_video():
     try:
         process.wait()
         if process.returncode == 0:
+            os.replace(TEMP_OUTPUT_VIDEO, OUTPUT_VIDEO)
             rprint(f"\n✅ Done! Time taken: {time.time() - start_time:.2f} seconds")
         else:
+            if os.path.exists(TEMP_OUTPUT_VIDEO):
+                os.remove(TEMP_OUTPUT_VIDEO)
             rprint("\n❌ FFmpeg execution error")
     except Exception as e:
         rprint(f"\n❌ Error occurred: {e}")
         if process.poll() is None:
             process.kill()
+        if os.path.exists(TEMP_OUTPUT_VIDEO):
+            os.remove(TEMP_OUTPUT_VIDEO)
 
 if __name__ == "__main__":
     merge_subtitles_to_video()
