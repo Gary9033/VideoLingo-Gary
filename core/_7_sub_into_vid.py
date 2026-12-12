@@ -74,6 +74,21 @@ def get_subtitle_styles():
         "translated_margin_v": subtitle_style("translated_margin_v", 27),
     }
     
+def build_subtitle_filter(src_srt, trans_srt, width, height, style):
+    """The ffmpeg -vf chain that burns both subtitle tracks. Shared with the
+    style preview so the preview is rendered exactly like the final video."""
+    return (
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,"
+        f"subtitles={src_srt}:force_style='FontSize={style['source_font_size']},FontName={style['source_font_name']},"
+        f"PrimaryColour={style['source_font_color']},OutlineColour={style['source_outline_color']},Outline={style['source_outline_width']},"
+        f"ShadowColour={style['source_shadow_color']},BorderStyle=1',"
+        f"subtitles={trans_srt}:force_style='FontSize={style['translated_font_size']},FontName={style['translated_font_name']},"
+        f"PrimaryColour={style['translated_font_color']},OutlineColour={style['translated_outline_color']},Outline={style['translated_outline_width']},"
+        f"BackColour={style['translated_background_color']},Alignment=2,MarginV={style['translated_margin_v']},BorderStyle=4'"
+    )
+
+
 def check_gpu_available():
     try:
         result = subprocess.run(['ffmpeg', '-encoders'], capture_output=True, text=True)
@@ -111,18 +126,10 @@ def merge_subtitles_to_video():
     TARGET_HEIGHT = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
     video.release()
     rprint(f"[bold green]Video resolution: {TARGET_WIDTH}x{TARGET_HEIGHT}[/bold green]")
-    style = get_subtitle_styles()
     ffmpeg_cmd = [
         'ffmpeg', '-i', video_file,
-        '-vf', (
-            f"scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=decrease,"
-            f"pad={TARGET_WIDTH}:{TARGET_HEIGHT}:(ow-iw)/2:(oh-ih)/2,"
-            f"subtitles={SRC_SRT}:force_style='FontSize={style['source_font_size']},FontName={style['source_font_name']},"
-            f"PrimaryColour={style['source_font_color']},OutlineColour={style['source_outline_color']},OutlineWidth={style['source_outline_width']},"
-            f"ShadowColour={style['source_shadow_color']},BorderStyle=1',"
-            f"subtitles={TRANS_SRT}:force_style='FontSize={style['translated_font_size']},FontName={style['translated_font_name']},"
-            f"PrimaryColour={style['translated_font_color']},OutlineColour={style['translated_outline_color']},OutlineWidth={style['translated_outline_width']},"
-            f"BackColour={style['translated_background_color']},Alignment=2,MarginV={style['translated_margin_v']},BorderStyle=4'"
+        '-vf', build_subtitle_filter(
+            SRC_SRT, TRANS_SRT, TARGET_WIDTH, TARGET_HEIGHT, get_subtitle_styles()
         ).encode('utf-8'),
     ]
 

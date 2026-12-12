@@ -68,6 +68,14 @@ THEME_CSS = """
 }
 [data-testid="stExpandSidebarButton"]:hover,
 [data-testid="stSidebarCollapseButton"] button:hover { background: var(--vl-obi); }
+/* Subtitle style preview: a framed screen, orange bar marks the subtitle zone */
+.st-key-vl_sub_preview [data-testid="stImage"] img {
+    border: 4px solid var(--vl-ink);
+    border-bottom-width: 10px;
+    border-bottom-color: var(--vl-obi);
+    border-radius: 8px;
+    background: var(--vl-ink);
+}
 [data-testid="stExpandSidebarButton"]:hover [data-testid="stIconMaterial"],
 [data-testid="stSidebarCollapseButton"] button:hover [data-testid="stIconMaterial"] {
     color: var(--vl-ink);

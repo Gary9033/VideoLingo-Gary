@@ -1,3 +1,5 @@
+import os
+
 import streamlit as st
 import requests
 from translations.translations import translate as t
@@ -12,6 +14,12 @@ def config_input(label, key, help=None, placeholder=None):
     return val
 
 
+def _style_widget_key(key):
+    """Widget key that changes after a reset, so the widget is rebuilt from
+    config.yaml instead of keeping the value Streamlit remembers for it."""
+    return f"{key}#{st.session_state.get('_style_generation', 0)}"
+
+
 def config_number(label, key, min_value=None, max_value=None, step=1, help=None):
     val = st.number_input(
         label,
@@ -20,6 +28,7 @@ def config_number(label, key, min_value=None, max_value=None, step=1, help=None)
         max_value=max_value,
         step=step,
         help=help,
+        key=_style_widget_key(key),
     )
     if val != load_key(key):
         update_key(key, val)
@@ -50,11 +59,163 @@ def _hex_to_ass_color(hex_value, current_value):
 
 def config_color(label, key, help=None):
     current = load_key(key)
-    picked = st.color_picker(label, value=_ass_color_to_hex(current), help=help)
+    picked = st.color_picker(
+        label, value=_ass_color_to_hex(current), help=help, key=_style_widget_key(key)
+    )
     new_value = _hex_to_ass_color(picked, current)
     if new_value != current:
         update_key(key, new_value)
     return new_value
+
+
+# What the "恢復預設樣式" button writes back to subtitle_style.* in config.yaml.
+DEFAULT_SUBTITLE_STYLE = {
+    "source_font_size": 15,
+    "source_font_name": "Arial",
+    "source_font_color": "&HFFFFFF",
+    "source_outline_color": "&H000000",
+    "source_outline_width": 1,
+    "source_shadow_color": "&H80000000",
+    "translated_font_size": 17,
+    "translated_font_name": "Arial",
+    "translated_font_color": "&HFFFFFF",
+    "translated_outline_color": "&H000000",
+    "translated_outline_width": 1,
+    "translated_background_color": "&H33000000",
+    "translated_margin_v": 27,
+}
+
+
+def reset_subtitle_style_button():
+    changed = {
+        name: value
+        for name, value in DEFAULT_SUBTITLE_STYLE.items()
+        if load_key(f"subtitle_style.{name}") != value
+    }
+    if st.button(
+        "恢復預設樣式",
+        key="reset_subtitle_style",
+        use_container_width=True,
+        disabled=not changed,
+        help="把所有字幕樣式改回預設值：Arial 字型、原文 15、翻譯 17、白字黑框。",
+    ):
+        for name, value in changed.items():
+            update_key(f"subtitle_style.{name}", value)
+        st.session_state["_style_generation"] = (
+            st.session_state.get("_style_generation", 0) + 1
+        )
+        st.rerun()
+
+
+FONT_COVERAGE = 0.995  # share of the subtitle characters a font must draw
+
+
+@st.cache_resource(show_spinner="正在讀取已安裝的字型…")
+def _font_catalog():
+    from core.subtitle_preview import font_catalog
+
+    return font_catalog()
+
+
+@st.cache_data(max_entries=8, show_spinner=False)
+def _fonts_for(text):
+    """Fonts that can draw (nearly) every character this track uses."""
+    wanted = {ord(char) for char in text if not char.isspace() and ord(char) > 0x7F}
+    if not wanted:
+        return sorted(name for name in _font_catalog() if not name.startswith("@"))
+    need = len(wanted) * FONT_COVERAGE
+    return sorted(
+        name
+        for name, points in _font_catalog().items()
+        if not name.startswith("@") and len(wanted & points) >= need
+    )
+
+
+def _track_text(track):
+    from core.subtitle_preview import preview_lines
+
+    lines = st.session_state.get("_preview_lines") or preview_lines()
+    return "".join(
+        line.source if track == "source" else line.translation for line in lines
+    )
+
+
+def config_font(label, key, track):
+    """Font picker listing only installed fonts that can draw this track."""
+    current = load_key(key)
+    options = _fonts_for(_track_text(track))
+    if current not in options:
+        options = [current, *options]
+    picked = st.selectbox(
+        label,
+        options,
+        index=options.index(current),
+        help="只列出能完整顯示這條字幕的字型。",
+        key=_style_widget_key(key),
+    )
+    if picked != current:
+        update_key(key, picked)
+    return picked
+
+
+@st.cache_data(max_entries=48, show_spinner=False)
+def _render_preview(style_items, line, video_stamp):
+    from core.subtitle_preview import render_preview
+
+    return render_preview(dict(style_items), line)
+
+
+def _video_stamp():
+    from core.subtitle_preview import _current_video
+
+    video = _current_video()
+    return (video, os.path.getmtime(video)) if video else None
+
+
+@st.dialog("字幕預覽", width="large")
+def _preview_dialog(image, caption):
+    st.image(image, use_container_width=True)
+    st.caption(caption)
+
+
+def subtitle_style_preview(slot):
+    """A real video frame with the current style burned in by ffmpeg."""
+    from core._7_sub_into_vid import get_subtitle_styles
+    from core.subtitle_preview import preview_lines
+
+    lines = preview_lines()
+    st.session_state["_preview_lines"] = lines
+    index = st.session_state.get("_preview_index", 0) % len(lines)
+    line = lines[index]
+    style = get_subtitle_styles()
+
+    with slot:
+        try:
+            image = _render_preview(tuple(sorted(style.items())), line, _video_stamp())
+        except Exception as error:
+            st.warning(f"無法產生預覽：{error}")
+            return
+        minutes, seconds = divmod(int(line.at), 60)
+        caption = (
+            f"影片 {minutes}:{seconds:02d} 的畫面，套用目前樣式"
+            if _video_stamp()
+            else "還沒有影片，先用素色背景預覽"
+        )
+        st.image(image, use_container_width=True)
+        st.caption(caption)
+
+        col_next, col_zoom = st.columns(2)
+        if col_next.button(
+            "換一句",
+            key="preview_next",
+            use_container_width=True,
+            disabled=len(lines) < 2,
+            help="從最長的字幕開始輪流預覽，最長的句子最容易超出畫面。",
+        ):
+            st.session_state["_preview_index"] = index + 1
+            st.rerun()
+        if col_zoom.button("放大看", key="preview_zoom", use_container_width=True):
+            _preview_dialog(image, caption)
 
 
 def _fetch_model_list(base_url, api_key):
@@ -250,11 +411,14 @@ def page_setting():
             update_key("burn_subtitles", burn_subtitles)
             st.rerun()
 
-        st.markdown("**字幕樣式**")
+    with st.expander("字幕樣式", expanded=True):
+        # Reserve the top slot, fill it after the controls below have saved
+        # their values, so the picture always shows the style just picked.
+        preview_slot = st.container(key="vl_sub_preview")
         style_col1, style_col2 = st.columns(2)
         with style_col1:
             config_number("原文字幕大小", "subtitle_style.source_font_size", 8, 80)
-            config_input("原文字幕字體", "subtitle_style.source_font_name")
+            config_font("原文字幕字體", "subtitle_style.source_font_name", "source")
             config_color("原文字幕顏色", "subtitle_style.source_font_color")
             config_color("原文描邊顏色", "subtitle_style.source_outline_color")
             config_number(
@@ -268,7 +432,7 @@ def page_setting():
             config_number(
                 "翻譯字幕大小", "subtitle_style.translated_font_size", 8, 80
             )
-            config_input("翻譯字幕字體", "subtitle_style.translated_font_name")
+            config_font("翻譯字幕字體", "subtitle_style.translated_font_name", "translation")
             config_color("翻譯字幕顏色", "subtitle_style.translated_font_color")
             config_color(
                 "翻譯描邊顏色", "subtitle_style.translated_outline_color"
@@ -289,6 +453,8 @@ def page_setting():
                 0,
                 300,
             )
+        reset_subtitle_style_button()
+        subtitle_style_preview(preview_slot)
     with st.expander(t("Dubbing Settings"), expanded=True):
         tts_methods = [
             "azure_tts",
