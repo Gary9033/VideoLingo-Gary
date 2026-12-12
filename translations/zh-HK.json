@@ -46,6 +46,8 @@
     "b. Translate and Generate Subtitles": "b. 翻譯並生成字幕",
     "This stage includes the following steps:": "此階段包含以下步驟:",
     "WhisperX word-level transcription": "WhisperX詞級轉錄",
+    "Generate Whisper source SRT": "產生 Whisper 原文 SRT",
+    "Start Whisper Transcription": "開始 Whisper 轉錄",
     "Download the source SRT and translate it manually": "下載原文 SRT 並手動翻譯",
     "Upload the translated SRT with the same indexes and timestamps": "上傳保留相同編號與時間軸的翻譯 SRT",
     "Sentence segmentation using NLP and LLM": "使用NLP和LLM進行句子分段",
