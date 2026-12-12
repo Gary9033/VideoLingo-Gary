@@ -4,6 +4,7 @@ import time
 import subprocess
 import torch
 import functools
+import numpy as np
 
 warnings.filterwarnings("ignore")
 
@@ -29,7 +30,7 @@ torch.load = _patched_torch_load
 # Now safe to import whisperx and the rest of the application
 # =============================================================================
 import whisperx
-from whisperx.audio import load_audio as _whisperx_load_audio, SAMPLE_RATE as _WHISPERX_SR
+from whisperx.audio import SAMPLE_RATE as _WHISPERX_SR
 from rich import print as rprint
 from core.utils import *
 MODEL_DIR = load_key("model_dir")
@@ -58,10 +59,29 @@ def check_hf_mirror():
     rprint(f"[cyan]🚀 Selected mirror:[/cyan] {fastest_url} ({best_time:.2f}s)")
     return fastest_url
 
+def _load_audio_segment(audio_file, start, end):
+    """Decode the requested interval as mono float32 audio for WhisperX."""
+    cmd = [
+        "ffmpeg", "-nostdin", "-v", "error",
+        "-ss", f"{start:.6f}", "-i", os.fspath(audio_file),
+        "-t", f"{end - start:.6f}",
+        "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le",
+        "-ar", str(_WHISPERX_SR), "-",
+    ]
+    result = subprocess.run(cmd, capture_output=True)
+    if result.returncode:
+        error = result.stderr.decode(errors="replace").strip()
+        raise RuntimeError(f"Failed to load audio segment: {error}")
+    audio = np.frombuffer(result.stdout, dtype="<i2").astype(np.float32)
+    if not audio.size:
+        raise RuntimeError(f"No audio samples between {start:.2f}s and {end:.2f}s in {audio_file}")
+    return audio / 32768.0
+
+
 @except_handler("WhisperX processing error:")
-def transcribe_audio(raw_audio_file, vocal_audio_file, start, end):
+def transcribe_audio(raw_audio_file, vocal_audio_file, start, end, *, language=None, model_name=None):
     os.environ['HF_ENDPOINT'] = check_hf_mirror()
-    WHISPER_LANGUAGE = load_key("whisper.language")
+    WHISPER_LANGUAGE = language if language is not None else load_key("whisper.language")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     rprint(f"🚀 Starting WhisperX using device: {device} ...")
     
@@ -76,7 +96,7 @@ def transcribe_audio(raw_audio_file, vocal_audio_file, start, end):
         rprint(f"[cyan]📦 Batch size:[/cyan] {batch_size}, [cyan]⚙️ Compute type:[/cyan] {compute_type}")
     rprint(f"[green]▶️ Starting WhisperX for segment {start:.2f}s to {end:.2f}s...[/green]")
     
-    model_name = load_key("whisper.model")
+    model_name = model_name if model_name is not None else load_key("whisper.model")
     local_model = os.path.join(MODEL_DIR, model_name)
         
     if os.path.exists(local_model):
@@ -91,17 +111,11 @@ def transcribe_audio(raw_audio_file, vocal_audio_file, start, end):
     rprint("[bold yellow] You can ignore warning of `Model was trained with torch 1.10.0+cu102, yours is 2.0.0+cu118...`[/bold yellow]")
     model = whisperx.load_model(model_name, device, compute_type=compute_type, language=whisper_language, vad_options=vad_options, asr_options=asr_options, download_root=MODEL_DIR)
 
-    def load_audio_segment(audio_file, start, end):
-        # Use whisperx's ffmpeg-based loader instead of librosa.load() which
-        # deadlocks inside Streamlit's ScriptRunner thread.
-        full_audio = _whisperx_load_audio(audio_file, sr=_WHISPERX_SR)
-        start_sample = int(start * _WHISPERX_SR)
-        end_sample = int(end * _WHISPERX_SR)
-        return full_audio[start_sample:end_sample]
+    raw_audio_segment = _load_audio_segment(raw_audio_file, start, end)
+    vocal_audio_segment = raw_audio_segment
+    if vocal_audio_file != raw_audio_file:
+        vocal_audio_segment = _load_audio_segment(vocal_audio_file, start, end)
 
-    raw_audio_segment = load_audio_segment(raw_audio_file, start, end)
-    vocal_audio_segment = load_audio_segment(vocal_audio_file, start, end)
-    
     # -------------------------
     # 1. transcribe raw audio
     # -------------------------
@@ -115,9 +129,8 @@ def transcribe_audio(raw_audio_file, vocal_audio_file, start, end):
     del model
     torch.cuda.empty_cache()
 
-    # Save language
-    update_key("whisper.language", result['language'])
-    if result['language'] == 'zh' and WHISPER_LANGUAGE != 'zh':
+    detected_language = result["language"]
+    if detected_language == 'zh' and WHISPER_LANGUAGE not in ('zh', 'auto'):
         raise ValueError("Please specify the transcription language as zh and try again!")
 
     # -------------------------
@@ -125,8 +138,9 @@ def transcribe_audio(raw_audio_file, vocal_audio_file, start, end):
     # -------------------------
     align_start_time = time.time()
     # Align timestamps using vocal audio
-    model_a, metadata = whisperx.load_align_model(language_code=result["language"], device=device)
+    model_a, metadata = whisperx.load_align_model(language_code=detected_language, device=device)
     result = whisperx.align(result["segments"], model_a, metadata, vocal_audio_segment, device, return_char_alignments=False)
+    result["language"] = detected_language
     align_time = time.time() - align_start_time
     rprint(f"[cyan]⏱️ time align:[/cyan] {align_time:.2f}s")
 

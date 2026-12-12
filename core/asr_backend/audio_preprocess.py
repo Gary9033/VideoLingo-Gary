@@ -1,5 +1,7 @@
 import math
 import os, subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import pandas as pd
 from typing import Dict, List, Tuple
 from pydub import AudioSegment
@@ -194,7 +196,11 @@ def save_results(df: pd.DataFrame):
         rprint("[green]🈶 Converted Chinese transcription to Traditional Chinese with OpenCC.[/green]")
     
     df['text'] = df['text'].apply(lambda x: f'"{x}"')
-    df.to_excel(_2_CLEANED_CHUNKS, index=False)
+    destination = Path(_2_CLEANED_CHUNKS)
+    with TemporaryDirectory(dir=destination.parent) as temp_dir:
+        temporary = Path(temp_dir) / destination.name
+        df.to_excel(temporary, index=False)
+        temporary.replace(destination)
     rprint(f"[green]📊 Excel file saved to {_2_CLEANED_CHUNKS}[/green]")
 
 def save_language(language: str):
