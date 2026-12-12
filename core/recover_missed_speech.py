@@ -3,13 +3,15 @@
 import argparse
 import csv
 from pathlib import Path
-from tempfile import mkdtemp
 
-from core.manual_subtitle import WHISPER_SRC_SRT, read_srt, srt_time
+from core.manual_subtitle import WHISPER_SRC_SRT, SrtBlock, read_srt, srt_time
 from core.utils.config_utils import load_key
 from core.utils.models import _VOCAL_AUDIO_FILE
 
 DEFAULT_GPU_PRECISION = "int8_float32"
+REPORT_DIR = Path("output/log/missed_speech")
+REVIEW_SRT = REPORT_DIR / "missed_speech.review.srt"
+REPORT_CSV = REPORT_DIR / "missed_speech.csv"
 
 
 def _seconds(timestamp):
@@ -40,7 +42,12 @@ def _find_gaps(subtitles, speech, start, end):
             break
 
 
-def recover(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION):
+def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION):
+    """Transcribe speech the source SRT does not cover.
+
+    Returns (suggestions, report): suggestions are (start, end, text) tuples,
+    report rows are (gap start, gap end, suggestion count).
+    """
     import ctranslate2
     from faster_whisper import WhisperModel
     from faster_whisper.audio import decode_audio
@@ -115,20 +122,64 @@ def recover(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECIS
                         count += 1
                 cursor = stop
             report.append((srt_time(left), srt_time(right), count))
+    return suggestions, report
 
-    history = Path("history")
-    history.mkdir(exist_ok=True)
-    folder = Path(mkdtemp(prefix="missed_speech_", dir=history))
+
+def write_report(suggestions, report):
+    """Save this run's suggestions and gap list, replacing the previous run's."""
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    REVIEW_SRT.unlink(missing_ok=True)
     if suggestions:
-        with (folder / "missed_speech.review.srt").open("w", encoding="utf-8", newline="\n") as file:
+        with REVIEW_SRT.open("w", encoding="utf-8", newline="\n") as file:
             for i, (a, b, text) in enumerate(suggestions, 1):
                 file.write(f"{i}\n{srt_time(a)} --> {srt_time(b)}\n{text}\n\n")
-    with (folder / "missed_speech.csv").open("w", encoding="utf-8-sig", newline="") as file:
+    with REPORT_CSV.open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(("空窗開始", "空窗結束", "待確認字幕數"))
         writer.writerows(report)
-    print(f"完成。找到 {len(suggestions)} 條待核對原文。\n{folder.resolve()}", flush=True)
-    return folder
+
+
+def insert_into_srt(suggestions, path=WHISPER_SRC_SRT):
+    """Merge suggestions into the source SRT in time order and renumber it."""
+    if not suggestions:
+        return 0
+    from core.utils.chinese_conversion import (
+        should_convert_source_to_traditional,
+        to_traditional_chinese,
+    )
+
+    if should_convert_source_to_traditional():
+        suggestions = [(a, b, to_traditional_chinese(text)) for a, b, text in suggestions]
+    blocks = [
+        (_seconds(block.timestamp.split(" --> ")[0]), block.timestamp, block.text)
+        for block in read_srt(path)
+    ]
+    blocks += [(a, f"{srt_time(a)} --> {srt_time(b)}", text) for a, b, text in suggestions]
+    blocks.sort(key=lambda item: item[0])
+    merged = [SrtBlock(i, timestamp, text) for i, (_, timestamp, text) in enumerate(blocks, 1)]
+    with path.open("w", encoding="utf-8", newline="\n") as file:
+        for block in merged:
+            file.write(f"{block.index}\n{block.timestamp}\n{block.text}\n\n")
+    return len(suggestions)
+
+
+def recover(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION, insert=False):
+    suggestions, report = scan(start, end, device, gpu_precision)
+    write_report(suggestions, report)
+    if insert:
+        insert_into_srt(suggestions)
+        print(f"完成。已把 {len(suggestions)} 句補進 {WHISPER_SRC_SRT}。", flush=True)
+    else:
+        print(f"完成。找到 {len(suggestions)} 條待核對原文。\n{REPORT_DIR.resolve()}", flush=True)
+    return suggestions
+
+
+def recover_into_source_srt():
+    """Main-flow step: scan and insert into the source SRT, or skip without vocals."""
+    if not Path(_VOCAL_AUDIO_FILE).is_file():
+        print("沒有分離後的人聲（人聲分離增強未開啟），略過漏聽掃描。", flush=True)
+        return []
+    return recover(insert=True)
 
 
 if __name__ == "__main__":
@@ -138,5 +189,7 @@ if __name__ == "__main__":
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--gpu-precision", choices=("int8_float16", "int8_float32", "float16"),
                         default=DEFAULT_GPU_PRECISION, help="Model precision when using CUDA")
+    parser.add_argument("--insert", action="store_true",
+                        help="Insert the recovered lines into output/whisper_src.srt")
     args = parser.parse_args()
-    recover(args.start, args.end, args.device, args.gpu_precision)
+    recover(args.start, args.end, args.device, args.gpu_precision, args.insert)

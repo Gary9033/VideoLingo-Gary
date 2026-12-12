@@ -20,6 +20,7 @@ from core.manual_subtitle import (
     import_translated_srt,
     merge_manual_subtitles_to_video,
 )
+from core.recover_missed_speech import REVIEW_SRT, recover_into_source_srt
 from core import *
 
 # SET PATH
@@ -225,8 +226,28 @@ def _get_whisper_srt_steps():
             t("Generate Whisper source SRT"),
             generate_whisper_src_srt,
         ),
+        ("掃描漏聽的段落並補進原文 SRT", recover_into_source_srt),
     ]
     return steps
+
+
+def _get_missed_speech_steps():
+    return [("掃描漏聽的段落並補進原文 SRT", recover_into_source_srt)]
+
+
+def _missed_speech_result():
+    """Show what the last scan inserted, with the inserted lines to review."""
+    if not REVIEW_SRT.exists():
+        return
+    inserted = REVIEW_SRT.read_text(encoding="utf-8").count(" --> ")
+    with st.expander(f"漏聽掃描已補進 {inserted} 句到原文 SRT", expanded=False):
+        st.caption("原文 SRT 已經包含這些句子。想檢查有沒有聽錯，可以下載這份只有補進句子的檔案。")
+        _download_file_button(
+            str(REVIEW_SRT),
+            "下載補進的句子（核對用）",
+            "application/x-subrip",
+            "missed_speech.review.srt",
+        )
 
 
 def _get_manual_subtitle_video_steps():
@@ -245,9 +266,10 @@ def text_processing_section():
         {t("This stage includes the following steps:")}
         <p style='font-size: 20px;'>
             1. {t("WhisperX word-level transcription")}<br>
-            2. {t("Download the source SRT and translate it manually")}<br>
-            3. {t("Upload the translated SRT with the same indexes and timestamps")}<br>
-            4. {t("Merging subtitles into the video")}
+            2. 掃描漏聽的段落並補進原文 SRT<br>
+            3. {t("Download the source SRT and translate it manually")}<br>
+            4. {t("Upload the translated SRT with the same indexes and timestamps")}<br>
+            5. {t("Merging subtitles into the video")}
         """,
             unsafe_allow_html=True,
         )
@@ -302,6 +324,16 @@ def text_processing_section():
         _download_whisper_source_srt()
 
         if not os.path.exists(TRANS_SRT):
+            _missed_speech_result()
+            if st.button(
+                "掃描漏聽的段落",
+                key="missed_speech_button",
+                use_container_width=True,
+                help="再掃一次分離後的人聲，把原文 SRT 沒涵蓋到的說話段落補進去。"
+                "掃描後原文 SRT 會變，請重新下載再翻譯。",
+            ):
+                runner.start(_get_missed_speech_steps())
+                st.rerun()
             st.info("請下載原文 SRT，翻譯完成後上傳同時間軸的翻譯 SRT。")
             uploaded_srt = st.file_uploader(
                 "上傳翻譯好的 SRT",

@@ -43,10 +43,34 @@ THEME_CSS = """
     background-image: radial-gradient(#D5DACD 1px, transparent 1.3px);
     background-size: 22px 22px;
 }
+/* The fixed app header is 3.75rem tall: start the page below it so the
+   sidebar-expand arrow sits on paper, not on top of the dark hero. */
 .stMainBlockContainer {
     max-width: 1440px;
-    padding-top: 2.5rem;
+    padding-top: 4.5rem;
     padding-bottom: 4rem;
+}
+
+/* ── Sidebar open/close arrows: ink pill, obi orange on hover ── */
+[data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarCollapseButton"] button {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 999px;
+    background: var(--vl-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+[data-testid="stExpandSidebarButton"] [data-testid="stIconMaterial"],
+[data-testid="stSidebarCollapseButton"] [data-testid="stIconMaterial"] {
+    color: var(--vl-paper);
+}
+[data-testid="stExpandSidebarButton"]:hover,
+[data-testid="stSidebarCollapseButton"] button:hover { background: var(--vl-obi); }
+[data-testid="stExpandSidebarButton"]:hover [data-testid="stIconMaterial"],
+[data-testid="stSidebarCollapseButton"] button:hover [data-testid="stIconMaterial"] {
+    color: var(--vl-ink);
 }
 
 /* ── Hero ─────────────────────────────────────────── */
@@ -157,8 +181,8 @@ THEME_CSS = """
 .stApp .st-key-vl_card_audio { border-top-color: var(--vl-pink); }
 
 /* ── Buttons ──────────────────────────────────────── */
-.stApp div.stButton > button,
-.stApp div.stDownloadButton > button {
+.stApp div.stButton button,
+.stApp div.stDownloadButton button {
     min-height: 2.9rem;
     padding: 0.5em 1.4em;
     border-radius: 999px;
@@ -169,33 +193,33 @@ THEME_CSS = """
     font-size: 1.05em;
     transition: background-color 0.15s ease, color 0.15s ease;
 }
-.stApp div.stButton > button:hover,
-.stApp div.stDownloadButton > button:hover {
+.stApp div.stButton button:hover,
+.stApp div.stDownloadButton button:hover {
     background: var(--vl-ink);
     border-color: var(--vl-ink);
     color: var(--vl-paper);
 }
-.stApp div.stButton > button:focus:not(:active),
-.stApp div.stDownloadButton > button:focus:not(:active) {
+.stApp div.stButton button:focus:not(:active),
+.stApp div.stDownloadButton button:focus:not(:active) {
     border-color: var(--vl-ink);
     color: var(--vl-ink);
 }
-.stApp div.stButton > button:focus-visible,
-.stApp div.stDownloadButton > button:focus-visible {
+.stApp div.stButton button:focus-visible,
+.stApp div.stDownloadButton button:focus-visible {
     outline: 3px solid var(--vl-cobalt);
     outline-offset: 2px;
     box-shadow: none;
 }
-.stApp div.stButton > button[kind="primary"] {
+.stApp div.stButton button[kind="primary"] {
     background: var(--vl-obi);
     border-color: var(--vl-ink);
     color: var(--vl-ink);
 }
-.stApp div.stButton > button[kind="primary"]:hover {
+.stApp div.stButton button[kind="primary"]:hover {
     background: var(--vl-ink);
     color: var(--vl-paper);
 }
-.stApp div.stButton > button:disabled {
+.stApp div.stButton button:disabled {
     border-color: var(--vl-line);
     color: #8A8E9E;
     background: transparent;
@@ -215,7 +239,7 @@ THEME_CSS = """
 }
 
 /* ── Sidebar ──────────────────────────────────────── */
-[data-testid="stSidebar"] { border-right: 6px solid var(--vl-obi); }
+[data-testid="stSidebar"][aria-expanded="true"] { border-right: 6px solid var(--vl-obi); }
 [data-testid="stSidebar"] [data-testid="stExpander"] details {
     background: var(--vl-card);
     border: 1.5px solid var(--vl-ink);
@@ -262,7 +286,7 @@ THEME_CSS = """
     .vl-obi { writing-mode: horizontal-tb; flex-basis: auto; padding: 0.6rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .stApp div.stButton > button, .stApp div.stDownloadButton > button { transition: none; }
+    .stApp div.stButton button, .stApp div.stDownloadButton button { transition: none; }
 }
 </style>
 """

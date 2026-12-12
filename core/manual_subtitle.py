@@ -5,7 +5,8 @@ from pathlib import Path
 import shutil
 
 from core.utils.chinese_conversion import (
-    should_convert_chinese_to_traditional,
+    should_convert_source_to_traditional,
+    should_convert_translation_to_traditional,
     to_traditional_chinese,
 )
 
@@ -148,7 +149,7 @@ def _flush_block(
     if not words:
         return
     text = joiner.join(word["text"].strip().strip('"') for word in words).strip()
-    if should_convert_chinese_to_traditional():
+    if should_convert_source_to_traditional():
         text = to_traditional_chinese(text)
     if text:
         blocks.append((words[0]["start"], words[-1]["end"], text))
@@ -256,16 +257,11 @@ def read_srt(path: Path) -> list[SrtBlock]:
 
 
 def write_srt(blocks: list[SrtBlock], path: Path) -> None:
+    # Callers convert Chinese characters before writing, per source/translation.
     path.parent.mkdir(parents=True, exist_ok=True)
-    convert_chinese = should_convert_chinese_to_traditional()
     with path.open("w", encoding="utf-8", newline="\n") as file:
         for block in blocks:
-            text = (
-                to_traditional_chinese(block.text)
-                if convert_chinese
-                else block.text
-            )
-            file.write(f"{block.index}\n{block.timestamp}\n{text}\n\n")
+            file.write(f"{block.index}\n{block.timestamp}\n{block.text}\n\n")
 
 
 def validate_translated_srt(
@@ -313,11 +309,12 @@ def import_translated_srt(uploaded_content: bytes | str) -> Path:
     source_blocks = read_srt(WHISPER_SRC_SRT)
     translated_blocks = parse_srt(text)
     validate_translated_srt(source_blocks, translated_blocks)
-    if should_convert_chinese_to_traditional():
+    if should_convert_source_to_traditional():
         source_blocks = [
             SrtBlock(block.index, block.timestamp, to_traditional_chinese(block.text))
             for block in source_blocks
         ]
+    if should_convert_translation_to_traditional():
         translated_blocks = [
             SrtBlock(block.index, block.timestamp, to_traditional_chinese(block.text))
             for block in translated_blocks

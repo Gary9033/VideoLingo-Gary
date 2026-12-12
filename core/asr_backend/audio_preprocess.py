@@ -7,7 +7,7 @@ from typing import Dict, List, Tuple
 from pydub import AudioSegment
 from core.utils import *
 from core.utils.chinese_conversion import (
-    should_convert_chinese_to_traditional,
+    should_convert_source_to_traditional,
     to_traditional_chinese,
 )
 from core.utils.models import *
@@ -191,7 +191,7 @@ def save_results(df: pd.DataFrame):
         rprint(f"[yellow]⚠️ Warning: Detected {len(long_words)} word(s) longer than 30 characters. These will be removed.[/yellow]")
         df = df[df['text'].str.len() <= 30]
 
-    if should_convert_chinese_to_traditional():
+    if should_convert_source_to_traditional():
         df['text'] = df['text'].apply(to_traditional_chinese)
         rprint("[green]🈶 Converted Chinese transcription to Traditional Chinese with OpenCC.[/green]")
     
