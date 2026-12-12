@@ -9,18 +9,15 @@ echo Starting VideoLingo Streamlit...
 echo URL: %URL%
 echo.
 
-start "" "%URL%"
-
-if exist ".venv\Scripts\streamlit.exe" (
-    ".venv\Scripts\streamlit.exe" run st.py --server.port %PORT% --server.headless true
-) else if exist ".venv\Scripts\python.exe" (
-    ".venv\Scripts\python.exe" -m streamlit run st.py --server.port %PORT% --server.headless true
-) else (
+if not exist ".venv\Scripts\python.exe" (
     echo ERROR: .venv was not found.
     echo Please run setup first:
     echo   python setup_env.py
     pause
     exit /b 1
 )
+
+start "" "%URL%"
+".venv\Scripts\python.exe" -m streamlit run st.py --server.port %PORT% --server.headless true
 
 pause

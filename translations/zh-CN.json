@@ -121,6 +121,7 @@
     "Stop": "停止",
     "Task completed!": "任务完成！",
     "Task stopped": "任务已停止",
+    "Stopping after the current step": "正在停止，请等待当前步骤结束",
     "Task error": "任务出错",
     "OK": "确定"
 }

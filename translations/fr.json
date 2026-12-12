@@ -121,6 +121,7 @@
     "Stop": "Arrêter",
     "Task completed!": "Tâche terminée !",
     "Task stopped": "Tâche arrêtée",
+    "Stopping after the current step": "Arrêt après la fin de l’étape en cours",
     "Task error": "Erreur de tâche",
     "OK": "OK"
 }

@@ -13,6 +13,7 @@ _configure_utf8_console()
 import streamlit as st
 from core.st_utils.imports_and_utils import *
 from core.st_utils.task_runner import TaskRunner
+from core.st_utils.theme import STAR_BUTTON, apply_theme, render_hero, section_header
 from core.manual_subtitle import (
     SrtValidationError,
     generate_whisper_src_srt,
@@ -26,7 +27,7 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 os.environ["PATH"] += os.pathsep + current_dir
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-st.set_page_config(page_title="VideoLingo", page_icon="docs/logo.svg")
+st.set_page_config(page_title="VideoLingo", page_icon="docs/logo.svg", layout="wide")
 
 SUB_VIDEO = "output/output_sub.mp4"
 DUB_VIDEO = "output/output_dub.mp4"
@@ -136,9 +137,12 @@ def _show_temp_video_size():
 @st.fragment(run_every=TASK_PANEL_REFRESH_SECONDS)
 def _task_control_panel(runner_key: str):
     """Renders progress bar + pause/stop buttons. Auto-refreshes every 1s."""
-    runner = TaskRunner.get(st.session_state, runner_key)
+    runner = TaskRunner.get(runner_key)
 
-    if runner.state == "idle":
+    state = runner.state
+    if state == "idle":
+        # A different session may have acknowledged the shared result.
+        st.rerun(scope="app")
         return
 
     # Progress
@@ -148,9 +152,13 @@ def _task_control_panel(runner_key: str):
         else ""
     )
 
-    if runner.is_active:
+    if state == "stopping":
+        st.warning(f"⏹️ {t('Stopping after the current step')} {step_text}")
+        return
+
+    if state in ("running", "paused"):
         progress_percent = int(runner.progress * 100)
-        if runner.state == "paused":
+        if state == "paused":
             st.warning(f"⏸️ {t('Paused')} {step_text} - {progress_percent}%")
         else:
             st.info(f"⏳ {t('Running...')} {step_text} - {progress_percent}%")
@@ -160,7 +168,7 @@ def _task_control_panel(runner_key: str):
         # Control buttons
         col1, col2 = st.columns(2)
         with col1:
-            if runner.state == "paused":
+            if state == "paused":
                 if st.button(
                     f"▶️ {t('Resume')}",
                     key=f"{runner_key}_resume",
@@ -186,20 +194,20 @@ def _task_control_panel(runner_key: str):
                 runner.stop()
                 st.rerun()
 
-    elif runner.state == "completed":
+    elif state == "completed":
         st.success(t("Task completed!"))
         st.progress(1.0)
         runner.reset()
         time.sleep(0.5)
         st.rerun(scope="app")
 
-    elif runner.state == "stopped":
+    elif state == "stopped":
         st.warning(f"⏹️ {t('Task stopped')} {step_text}")
         if st.button(t("OK"), key=f"{runner_key}_ack_stop", use_container_width=True):
             runner.reset()
             st.rerun(scope="app")
 
-    elif runner.state == "error":
+    elif state == "error":
         st.error(f"❌ {t('Task error')}: {runner.error_msg}")
         if st.button(t("OK"), key=f"{runner_key}_ack_error", use_container_width=True):
             runner.reset()
@@ -227,10 +235,10 @@ def _get_manual_subtitle_video_steps():
 
 
 def text_processing_section():
-    st.header(t("b. Translate and Generate Subtitles"))
-    runner = TaskRunner.get(st.session_state, "_text_runner")
+    section_header(t("b. Translate and Generate Subtitles"))
+    runner = TaskRunner.get("_text_runner")
 
-    with st.container(border=True):
+    with st.container(border=True, key="vl_card_text"):
         st.markdown(
             f"""
         <p style='font-size: 20px;'>
@@ -350,10 +358,10 @@ def _get_audio_steps():
 
 
 def audio_processing_section():
-    st.header(t("c. Dubbing"))
-    runner = TaskRunner.get(st.session_state, "_audio_runner")
+    section_header(t("c. Dubbing"))
+    runner = TaskRunner.get("_audio_runner")
 
-    with st.container(border=True):
+    with st.container(border=True, key="vl_card_audio"):
         st.markdown(
             f"""
         <p style='font-size: 20px;'>
@@ -406,24 +414,27 @@ def audio_processing_section():
 
 
 def main():
-    logo_col, _ = st.columns([1, 1])
-    with logo_col:
-        st.image("docs/logo.png", width="stretch")
-    st.markdown(button_style, unsafe_allow_html=True)
+    apply_theme()
     welcome_text = t(
         'Hello, welcome to VideoLingo. If you encounter any issues, feel free to get instant answers with our Free QA Agent <a href="https://share.fastgpt.in/chat/share?shareId=066w11n3r9aq6879r4z0v9rh" target="_blank">here</a>! You can also try out our SaaS website at <a href="https://videolingo.io" target="_blank">videolingo.io</a> for free!'
     )
-    st.markdown(
-        f"<p style='font-size: 20px; color: #808080;'>{welcome_text}</p>",
-        unsafe_allow_html=True,
+    render_hero(
+        "下載或上傳影片，用 Whisper 聽寫成原文字幕，換上你翻譯好的 SRT，就能輸出字幕影片。"
     )
+    with st.container(key="vl_notes"):
+        with st.expander("使用提示", expanded=False):
+            st.markdown(welcome_text, unsafe_allow_html=True)
     # add settings
     with st.sidebar:
         page_setting()
-        st.markdown(give_star_button, unsafe_allow_html=True)
-    download_video_section()
-    text_processing_section()
-    audio_processing_section()
+        st.markdown(STAR_BUTTON, unsafe_allow_html=True)
+    with st.container(key="vl_layout"):
+        video_col, steps_col = st.columns([11, 10], gap="large")
+        with video_col:
+            download_video_section()
+        with steps_col:
+            text_processing_section()
+            audio_processing_section()
 
 
 if __name__ == "__main__":

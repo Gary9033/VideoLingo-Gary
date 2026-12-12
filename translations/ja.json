@@ -121,6 +121,7 @@
     "Stop": "停止",
     "Task completed!": "タスク完了！",
     "Task stopped": "タスクが停止されました",
+    "Stopping after the current step": "現在の処理が終わり次第停止します",
     "Task error": "タスクエラー",
     "OK": "OK"
 }

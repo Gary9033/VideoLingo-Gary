@@ -121,6 +121,7 @@
     "Stop": "Stop",
     "Task completed!": "Task completed!",
     "Task stopped": "Task stopped",
+    "Stopping after the current step": "Stopping after the current step",
     "Task error": "Task error",
     "OK": "OK"
 }

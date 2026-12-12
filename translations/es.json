@@ -121,6 +121,7 @@
     "Stop": "Detener",
     "Task completed!": "¡Tarea completada!",
     "Task stopped": "Tarea detenida",
+    "Stopping after the current step": "La tarea se detendrá al terminar el paso actual",
     "Task error": "Error en la tarea",
     "OK": "OK"
 }

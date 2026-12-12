@@ -121,6 +121,7 @@
     "Stop": "Остановить",
     "Task completed!": "Задача выполнена!",
     "Task stopped": "Задача остановлена",
+    "Stopping after the current step": "Задача остановится после завершения текущего шага",
     "Task error": "Ошибка задачи",
     "OK": "OK"
 }

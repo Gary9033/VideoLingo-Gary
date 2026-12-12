@@ -1,2 +1,17 @@
 [server]
 maxUploadSize = 4096
+
+[theme]
+base = "light"
+primaryColor = "#FF6B2C"
+backgroundColor = "#EEF0EA"
+secondaryBackgroundColor = "#E3E7DD"
+textColor = "#1C1F3A"
+linkColor = "#2E4BF0"
+borderColor = "#C9CEC0"
+baseRadius = "10px"
+font = "Noto Sans TC, sans-serif"
+
+[theme.sidebar]
+backgroundColor = "#E3E7DD"
+secondaryBackgroundColor = "#F8F9F4"

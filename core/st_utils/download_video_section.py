@@ -7,13 +7,14 @@ from time import sleep
 import streamlit as st
 from core._1_ytdlp import download_video_ytdlp, find_video_files
 from core.utils import *
+from core.st_utils.theme import section_header
 from translations.translations import translate as t
 
 OUTPUT_DIR = "output"
 
 def download_video_section():
-    st.header(t("a. Download or Upload Video"))
-    with st.container(border=True):
+    section_header(t("a. Download or Upload Video"))
+    with st.container(border=True, key="vl_card_download"):
         try:
             video_file = find_video_files()
             st.video(video_file)
