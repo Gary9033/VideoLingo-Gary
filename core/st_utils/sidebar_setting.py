@@ -4,6 +4,7 @@ import streamlit as st
 import requests
 from translations.translations import translate as t
 from core.utils import *
+from core.st_utils.notify import new_ntfy_topic, ntfy_push
 
 
 def config_input(label, key, help=None, placeholder=None):
@@ -584,12 +585,49 @@ def page_setting():
         desktop_notify = st.toggle(
             "任務結束時跳出 Windows 通知",
             value=load_key("desktop_notify"),
-            help="字幕或配音任務完成、出錯或停止時，在右下角跳出通知並發出提示音。"
-            "瀏覽器在背景或最小化時也會通知。",
+            help="影片下載、轉錄、字幕影片或配音結束（含出錯、停止）時，"
+            "在這台電腦右下角跳出通知並發出提示音。瀏覽器在背景或最小化時也會通知。",
         )
         if desktop_notify != load_key("desktop_notify"):
             update_key("desktop_notify", desktop_notify)
             st.rerun()
+        ntfy_settings()
+
+
+def ntfy_settings():
+    """Phone push through ntfy: topic, a generator for it and a test button."""
+    # Bumped when the topic is generated, so the text box shows the new one.
+    generation = st.session_state.get("_ntfy_generation", 0)
+    topic = st.text_input(
+        "手機通知頻道（ntfy）",
+        value=load_key("ntfy_topic"),
+        key=f"ntfy_topic#{generation}",
+        placeholder="留空就不推播到手機",
+        help="在手機的 ntfy App 訂閱同一個頻道名稱，就會收到跟 Windows 通知一樣的提醒。"
+        "知道頻道名稱的人都能看到通知，請用「產生頻道」取得難猜的名稱。",
+    ).strip()
+    if topic != load_key("ntfy_topic"):
+        update_key("ntfy_topic", topic)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("產生頻道", key="ntfy_generate", use_container_width=True):
+            update_key("ntfy_topic", new_ntfy_topic())
+            st.session_state["_ntfy_generation"] = generation + 1
+            st.rerun()
+    with col2:
+        if st.button(
+            "傳送測試",
+            key="ntfy_test",
+            use_container_width=True,
+            disabled=not topic,
+        ):
+            try:
+                ntfy_push(topic, "🔔 VideoLingo 測試通知", "收到這則代表手機通知設定成功。")
+            except Exception as e:
+                st.error(f"傳送失敗：{e}")
+            else:
+                st.success("已送出，請看手機。")
 
 
 def check_api():

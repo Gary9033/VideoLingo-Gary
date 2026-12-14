@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from core.st_utils.isolated_step import IsolatedStep, StepStopped
-from core.st_utils.notify import desktop_notify
+from core.st_utils.notify import notify
 
 
 # All browser sessions on this server share the same output directory.
@@ -193,8 +193,8 @@ class TaskRunner:
                 f"{self.name}任務完成",
                 f"共 {self.total_steps} 個步驟都已完成。",
             )
-            desktop_notify(f"✅ {title}", body)
+            notify(f"✅ {title}", body)
         elif self.state == "error":
-            desktop_notify(f"❌ {self.name}任務出錯", f"{step}\n{self.error_msg}")
+            notify(f"❌ {self.name}任務出錯", f"{step}\n{self.error_msg}")
         elif self.state == "stopped":
-            desktop_notify(f"⏹️ {self.name}任務已停止", step)
+            notify(f"⏹️ {self.name}任務已停止", step)

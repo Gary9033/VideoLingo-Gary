@@ -42,6 +42,9 @@ burn_subtitles: true
 
 # Show a Windows notification when a subtitle or dubbing task ends
 desktop_notify: true
+# ntfy topic for phone notifications; empty = off. Keep it hard to guess
+ntfy_topic: ''
+ntfy_server: 'https://ntfy.sh'
 
 ## ======================== Advanced Settings ======================== ##
 # *🔬 h264_nvenc GPU acceleration for ffmpeg, make sure your GPU supports it

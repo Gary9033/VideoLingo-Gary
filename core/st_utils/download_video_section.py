@@ -9,7 +9,7 @@ from time import sleep
 import streamlit as st
 from core._1_ytdlp import download_video_ytdlp, list_video_files
 from core.utils import *
-from core.st_utils.notify import desktop_notify
+from core.st_utils.notify import notify
 from core.st_utils.task_runner import active_task_label
 from core.st_utils.theme import next_step_panel, section_header
 from translations.translations import translate as t
@@ -173,10 +173,10 @@ def _start_download(url, res):
                 download_video_ytdlp(url, resolution=res)
         except Exception as e:
             error = e
-            desktop_notify("❌ 影片下載失敗", str(e))
+            notify("❌ 影片下載失敗", str(e))
         else:
             names = ", ".join(os.path.basename(v) for v in list_video_files())
-            desktop_notify("✅ 影片下載完成", names or url)
+            notify("✅ 影片下載完成", names or url)
 
     if not _run_exclusive("下載", work):
         st.warning(_busy_message() or "另一個分頁正在處理影片，請稍後再試。")
