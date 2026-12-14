@@ -40,6 +40,9 @@ whisper:
 # Whether to burn subtitles into the video
 burn_subtitles: true
 
+# Show a Windows notification when a subtitle or dubbing task ends
+desktop_notify: true
+
 ## ======================== Advanced Settings ======================== ##
 # *🔬 h264_nvenc GPU acceleration for ffmpeg, make sure your GPU supports it
 ffmpeg_gpu: false

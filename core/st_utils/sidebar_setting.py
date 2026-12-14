@@ -580,6 +580,17 @@ def page_setting():
         elif select_tts == "f5tts":
             config_input("302ai API", "f5tts.302_api")
 
+    with st.expander("通知", expanded=True):
+        desktop_notify = st.toggle(
+            "任務結束時跳出 Windows 通知",
+            value=load_key("desktop_notify"),
+            help="字幕或配音任務完成、出錯或停止時，在右下角跳出通知並發出提示音。"
+            "瀏覽器在背景或最小化時也會通知。",
+        )
+        if desktop_notify != load_key("desktop_notify"):
+            update_key("desktop_notify", desktop_notify)
+            st.rerun()
+
 
 def check_api():
     try:

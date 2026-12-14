@@ -16,11 +16,15 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from core.st_utils.isolated_step import IsolatedStep, StepStopped
+from core.st_utils.notify import desktop_notify
 
 
 # All browser sessions on this server share the same output directory.
 _runners: dict[str, TaskRunner] = {}
 _runners_lock = threading.Lock()
+
+# Names used in the desktop notification.
+_TASK_NAMES = {"_text_runner": "字幕", "_audio_runner": "配音"}
 
 
 def active_task_label() -> str | None:
@@ -49,6 +53,8 @@ class TaskRunner:
     total_steps: int = 0
     current_label: str = ""
     error_msg: str = ""
+    name: str = ""
+    done_message: tuple[str, str] | None = None  # (title, body) for the toast
 
     # Internal
     _pause_event: threading.Event = field(default_factory=threading.Event)
@@ -65,21 +71,27 @@ class TaskRunner:
         """Return the server's runner for a given task panel."""
         with _runners_lock:
             if key not in _runners:
-                _runners[key] = TaskRunner()
+                _runners[key] = TaskRunner(name=_TASK_NAMES.get(key, "VideoLingo"))
             return _runners[key]
 
     # ------ Control API ------
 
-    def start(self, steps: list[tuple[str, Callable]]):
+    def start(
+        self,
+        steps: list[tuple[str, Callable]],
+        done_message: tuple[str, str] | None = None,
+    ):
         """Start executing steps in a background thread.
 
         Args:
             steps: list of (label, callable) — each callable takes no args.
+            done_message: (title, body) of the notification when all steps finish.
         """
         with self._lock:
             if self.state != "idle":
                 return
             self._steps = steps
+            self.done_message = done_message
             self.total_steps = len(steps)
             self._pause_event.set()
             self._stop_event.clear()
@@ -171,3 +183,18 @@ class TaskRunner:
             with self._lock:
                 self.error_msg = str(e)
                 self.state = "error"
+        finally:
+            self._notify_end()
+
+    def _notify_end(self):
+        step = f"（{self.current_step + 1}/{self.total_steps}）{self.current_label}"
+        if self.state == "completed":
+            title, body = self.done_message or (
+                f"{self.name}任務完成",
+                f"共 {self.total_steps} 個步驟都已完成。",
+            )
+            desktop_notify(f"✅ {title}", body)
+        elif self.state == "error":
+            desktop_notify(f"❌ {self.name}任務出錯", f"{step}\n{self.error_msg}")
+        elif self.state == "stopped":
+            desktop_notify(f"⏹️ {self.name}任務已停止", step)

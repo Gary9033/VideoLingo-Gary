@@ -286,6 +286,7 @@ def _get_whisper_srt_steps():
 
 
 HALLUCINATION_STEP = "檢查可能是幻聽的句子"
+SRT_READY_MESSAGE = ("轉錄完成，原文 SRT 可以下載了", "回到網頁下載原文 SRT，翻譯後再上傳。")
 
 
 def _get_missed_speech_steps():
@@ -399,7 +400,7 @@ def text_processing_section():
             help="再掃一次分離後的人聲，把原文 SRT 沒涵蓋到的說話段落補進去。"
             "掃描後原文 SRT 會變，請重新下載再翻譯。",
         ):
-            runner.start(_get_missed_speech_steps())
+            runner.start(_get_missed_speech_steps(), SRT_READY_MESSAGE)
             st.rerun()
         _back_to_transcription("text_transcribed")
 
@@ -435,7 +436,7 @@ def _transcribe_stage(runner):
             type="primary",
             use_container_width=True,
         ):
-            runner.start(_get_whisper_srt_steps())
+            runner.start(_get_whisper_srt_steps(), SRT_READY_MESSAGE)
             st.rerun()
 
 
@@ -520,7 +521,10 @@ def _burn_subtitles_stage(runner):
             type="primary",
             use_container_width=True,
         ):
-            runner.start(_get_manual_subtitle_video_steps())
+            runner.start(
+                _get_manual_subtitle_video_steps(),
+                ("字幕影片產生完成", "可以回到網頁預覽或下載字幕影片了。"),
+            )
             st.rerun()
     with st.expander("翻譯要改？重新上傳或回到前面的步驟", expanded=False):
         _download_whisper_source_srt()
@@ -535,6 +539,9 @@ def _burn_subtitles_stage(runner):
 
 
 # ─── Audio processing ───
+
+
+DUB_DONE_MESSAGE = ("配音影片產生完成", "可以回到網頁預覽或下載配音影片了。")
 
 
 def _get_audio_steps():
@@ -606,7 +613,7 @@ def audio_processing_section():
         # video is out, so it never competes with the main path.
         if not os.path.exists(SUB_VIDEO):
             if st.button(t("Start Audio Processing"), key="audio_processing_button"):
-                runner.start(_get_audio_steps())
+                runner.start(_get_audio_steps(), DUB_DONE_MESSAGE)
                 st.rerun()
             return
         with next_step_panel(
@@ -622,7 +629,7 @@ def audio_processing_section():
                 type="primary",
                 use_container_width=True,
             ):
-                runner.start(_get_audio_steps())
+                runner.start(_get_audio_steps(), DUB_DONE_MESSAGE)
                 st.rerun()
 
 
