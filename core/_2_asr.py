@@ -1,3 +1,4 @@
+import json
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -94,6 +95,14 @@ def transcribe():
     for result in all_results:
         combined_result['segments'].extend(result['segments'])
     
+    # Keep the alignment scores for the hallucination check after this step.
+    from core.hallucination_check import WHISPER_RESULT
+    WHISPER_RESULT.parent.mkdir(parents=True, exist_ok=True)
+    combined_result["language"] = next(
+        (r["language"] for r in all_results if r.get("language") and r["segments"]), None
+    )
+    WHISPER_RESULT.write_text(json.dumps(combined_result, ensure_ascii=False), encoding="utf-8")
+
     # 6. Process df
     df = process_transcription(combined_result)
     if df.empty:

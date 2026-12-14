@@ -23,6 +23,16 @@ _runners: dict[str, TaskRunner] = {}
 _runners_lock = threading.Lock()
 
 
+def active_task_label() -> str | None:
+    """Label of a step running in any session on this server, or None."""
+    with _runners_lock:
+        runners = list(_runners.values())
+    for runner in runners:
+        if runner.is_active:
+            return runner.current_label or "處理中"
+    return None
+
+
 class StopTask(Exception):
     """Raised when the task is stopped by user."""
 
@@ -111,6 +121,10 @@ class TaskRunner:
                 self.error_msg = ""
                 self._steps = []
                 self.state = "idle"
+
+    @property
+    def step_labels(self) -> list[str]:
+        return [label for label, _ in self._steps]
 
     @property
     def is_active(self) -> bool:

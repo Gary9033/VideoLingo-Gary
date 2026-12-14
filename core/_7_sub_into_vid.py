@@ -126,10 +126,14 @@ def merge_subtitles_to_video():
     TARGET_HEIGHT = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
     video.release()
     rprint(f"[bold green]Video resolution: {TARGET_WIDTH}x{TARGET_HEIGHT}[/bold green]")
+    # The source line follows the Japanese subtitle convention on screen;
+    # src.srt itself stays as it is.
+    from core.manual_subtitle import write_burn_source_srt
+    burn_src_srt = write_burn_source_srt().as_posix()
     ffmpeg_cmd = [
         'ffmpeg', '-i', video_file,
         '-vf', build_subtitle_filter(
-            SRC_SRT, TRANS_SRT, TARGET_WIDTH, TARGET_HEIGHT, get_subtitle_styles()
+            burn_src_srt, TRANS_SRT, TARGET_WIDTH, TARGET_HEIGHT, get_subtitle_styles()
         ).encode('utf-8'),
     ]
 

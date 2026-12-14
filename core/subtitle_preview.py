@@ -103,18 +103,23 @@ def _middle(timestamp: str) -> float:
 
 def preview_lines() -> list[PreviewLine]:
     """Real subtitle lines, longest translation first (the hardest to fit)."""
-    from core.manual_subtitle import SRC_SRT, TRANS_SRT, WHISPER_SRC_SRT, read_srt
+    from core.manual_subtitle import (
+        SRC_SRT, TRANS_SRT, WHISPER_SRC_SRT, burn_style_texts, read_srt,
+    )
 
     lines: list[PreviewLine] = []
     try:
+        # Show the source line as it will be burned in (subtitle convention).
         if SRC_SRT.exists() and TRANS_SRT.exists():
-            for src, trans in zip(read_srt(SRC_SRT), read_srt(TRANS_SRT)):
-                lines.append(PreviewLine(_middle(src.timestamp), src.text, trans.text))
+            sources, translations = read_srt(SRC_SRT), read_srt(TRANS_SRT)
+            styled = burn_style_texts([src.text for src in sources])
+            for src, text, trans in zip(sources, styled, translations):
+                lines.append(PreviewLine(_middle(src.timestamp), text, trans.text))
         elif WHISPER_SRC_SRT.exists():
-            for src in read_srt(WHISPER_SRC_SRT):
-                lines.append(
-                    PreviewLine(_middle(src.timestamp), src.text, FALLBACK_TRANSLATION)
-                )
+            sources = read_srt(WHISPER_SRC_SRT)
+            styled = burn_style_texts([src.text for src in sources])
+            for src, text in zip(sources, styled):
+                lines.append(PreviewLine(_middle(src.timestamp), text, FALLBACK_TRANSLATION))
     except Exception:
         lines = []
     lines = [line for line in lines if line.source.strip() or line.translation.strip()]

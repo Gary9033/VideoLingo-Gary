@@ -107,6 +107,43 @@ def reset_subtitle_style_button():
         st.rerun()
 
 
+RECOG_LANGS = {
+    "🇺🇸 English": "en",
+    "🇨🇳 简体中文": "zh",
+    "🇪🇸 Español": "es",
+    "🇷🇺 Русский": "ru",
+    "🇫🇷 Français": "fr",
+    "🇩🇪 Deutsch": "de",
+    "🇮🇹 Italiano": "it",
+    "🇯🇵 日本語": "ja",
+    "🇰🇷 한국어": "ko",
+}
+# Shown first on the page: the languages this workflow mostly sees.
+MAIN_LANGS = ["ja", "zh", "en", "ko"]
+
+
+def recognition_language_picker() -> str:
+    """Big language choice right above the start button. Whisper told the
+    wrong language translates instead of transcribing, so it must be seen."""
+    names = {code: label.split(" ", 1)[1] for label, code in RECOG_LANGS.items()}
+    names["zh"] = "中文"  # Whisper's zh covers both scripts
+    current = load_key("whisper.language")
+    options = MAIN_LANGS + [code for code in names if code not in MAIN_LANGS]
+    with st.container(key="vl_lang"):
+        picked = st.segmented_control(
+            "影片裡說的是哪種語言？",
+            options,
+            default=current if current in options else None,
+            format_func=lambda code: names.get(code, code),
+            key=f"vl_lang_main_{current}",
+            help="選錯的話，Whisper 會把聽到的話直接翻成選的語言，而不是照原文寫下來。",
+        )
+    if picked and picked != current:
+        update_key("whisper.language", picked)
+        st.rerun()
+    return names.get(current, current)
+
+
 FONT_COVERAGE = 0.995  # share of the subtitle characters a font must draw
 
 
@@ -354,16 +391,7 @@ def page_setting():
             update_key("api.llm_support_json", llm_support_json)
             st.rerun()
     with st.expander(t("Subtitles Settings"), expanded=True):
-        langs = {
-            "🇺🇸 English": "en",
-            "🇨🇳 简体中文": "zh",
-            "🇪🇸 Español": "es",
-            "🇷🇺 Русский": "ru",
-            "🇫🇷 Français": "fr",
-            "🇩🇪 Deutsch": "de",
-            "🇮🇹 Italiano": "it",
-            "🇯🇵 日本語": "ja",
-        }
+        langs = RECOG_LANGS
         lang = st.selectbox(
             t("Recog Lang"),
             options=list(langs.keys()),

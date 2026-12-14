@@ -1,4 +1,5 @@
-import os, sys, time
+import os, shutil, sys, time
+from pathlib import Path
 
 
 def _configure_utf8_console():
@@ -14,14 +15,27 @@ import streamlit as st
 from core.st_utils.imports_and_utils import *
 from core.st_utils.task_runner import TaskRunner
 from core.st_utils.isolated_step import isolated
-from core.st_utils.theme import STAR_BUTTON, apply_theme, render_hero, section_header
+from core.st_utils.theme import (
+    STAR_BUTTON,
+    apply_theme,
+    clear_stamp,
+    combo_meter,
+    next_step_panel,
+    render_hero,
+    section_header,
+    step_track,
+)
 from core.manual_subtitle import (
     SrtValidationError,
     generate_whisper_src_srt,
     import_translated_srt,
     merge_manual_subtitles_to_video,
+    srt_time,
 )
-from core.recover_missed_speech import REVIEW_SRT, recover_into_source_srt
+from core._1_ytdlp import find_video_files
+from core import hallucination_check
+from core.recover_missed_speech import REPORT_DIR, REVIEW_SRT, recover_into_source_srt
+from core.utils.models import _2_CLEANED_CHUNKS
 from core import *
 
 # SET PATH
@@ -49,7 +63,9 @@ def _file_size_mb(path: str) -> float:
     return os.path.getsize(path) / (1024 * 1024)
 
 
-def _download_file_button(path: str, label: str, mime: str, file_name: str | None = None):
+def _download_file_button(
+    path: str, label: str, mime: str, file_name: str | None = None, primary: bool = False
+):
     if not os.path.exists(path):
         return
     with open(path, "rb") as file:
@@ -59,6 +75,7 @@ def _download_file_button(path: str, label: str, mime: str, file_name: str | Non
         data=data,
         file_name=file_name or os.path.basename(path),
         mime=mime,
+        type="primary" if primary else "secondary",
         use_container_width=True,
     )
 
@@ -109,17 +126,40 @@ def _reset_manual_subtitle_outputs():
     )
 
 
-def _download_whisper_source_srt():
-    if not os.path.exists(WHISPER_SRC_SRT):
-        return
-    with open(WHISPER_SRC_SRT, "rb") as file:
-        whisper_src_data = file.read()
-    st.download_button(
-        label="下載原文 Whisper SRT",
-        data=whisper_src_data,
-        file_name="whisper_src.srt",
-        mime="application/x-subrip",
-        use_container_width=True,
+def _back_to_transcription(section_key: str):
+    """Drop the transcription so it can be redone, e.g. in another language.
+    The extracted and separated audio stays: it does not depend on the language."""
+    with st.expander("選錯識別語言？回到聽寫前", expanded=False):
+        st.warning(
+            "這會刪除原文 Whisper SRT、漏聽掃描結果，以及已上傳的翻譯 SRT 和字幕影片，"
+            "回到「開始聽寫」之前。已分離的音訊會保留，重新聽寫時不用再分離一次。"
+        )
+        st.caption(f"目前的識別語言：{load_key('whisper.language')}。請先在左側設定改成正確的語言，再按下面的按鈕。")
+        if st.button(
+            "回到聽寫前",
+            key=f"{section_key}_back_to_transcription",
+            use_container_width=True,
+        ):
+            _reset_manual_subtitle_outputs()
+            _remove_existing_files([WHISPER_SRC_SRT, _2_CLEANED_CHUNKS])
+            shutil.rmtree(REPORT_DIR, ignore_errors=True)
+            _remove_existing_files(
+                [
+                    str(hallucination_check.REPORT_JSON),
+                    str(hallucination_check.REVIEW_SRT),
+                    str(hallucination_check.WHISPER_RESULT),
+                ]
+            )
+            st.rerun()
+
+
+def _download_whisper_source_srt(primary: bool = False):
+    _download_file_button(
+        WHISPER_SRC_SRT,
+        "下載原文 Whisper SRT",
+        "application/x-subrip",
+        "whisper_src.srt",
+        primary=primary,
     )
 
 
@@ -134,6 +174,13 @@ def _show_temp_video_size():
 
 
 # ─── Task control UI (auto-refreshes every 1s while task is active) ───
+
+
+def _show_clear_stamp(runner_key: str):
+    """FULL COMBO stamp, once, right after a task of this section finished."""
+    done = st.session_state.pop(f"{runner_key}_cleared", None)
+    if done:
+        st.markdown(clear_stamp(done), unsafe_allow_html=True)
 
 
 @st.fragment(run_every=TASK_PANEL_REFRESH_SECONDS)
@@ -158,13 +205,15 @@ def _task_control_panel(runner_key: str):
         st.warning(f"⏹️ {t('Stopping after the current step')} {step_text}")
         return
 
+    labels = runner.step_labels
+    current = max(runner.current_step, 0)
+
     if state in ("running", "paused"):
-        progress_percent = int(runner.progress * 100)
+        st.markdown(combo_meter(labels, current, current), unsafe_allow_html=True)
         if state == "paused":
-            st.warning(f"⏸️ {t('Paused')} {step_text} - {progress_percent}%")
+            st.warning(f"⏸️ {t('Paused')} {step_text}")
         else:
-            st.info(f"⏳ {t('Running...')} {step_text} - {progress_percent}%")
-        st.progress(runner.progress)
+            st.caption(f"⏳ {t('Running...')} {step_text}")
         _show_temp_video_size()
 
         # Control buttons
@@ -197,19 +246,22 @@ def _task_control_panel(runner_key: str):
                 st.rerun()
 
     elif state == "completed":
-        st.success(t("Task completed!"))
-        st.progress(1.0)
+        st.markdown(combo_meter(labels, len(labels), None), unsafe_allow_html=True)
+        # The section shows the clear stamp once on its next render.
+        st.session_state[f"{runner_key}_cleared"] = len(labels)
         runner.reset()
         time.sleep(0.5)
         st.rerun(scope="app")
 
     elif state == "stopped":
+        st.markdown(combo_meter(labels, current, None), unsafe_allow_html=True)
         st.warning(f"⏹️ {t('Task stopped')} {step_text}")
         if st.button(t("OK"), key=f"{runner_key}_ack_stop", use_container_width=True):
             runner.reset()
             st.rerun(scope="app")
 
     elif state == "error":
+        st.markdown(combo_meter(labels, current, current, miss=True), unsafe_allow_html=True)
         st.error(f"❌ {t('Task error')}: {runner.error_msg}")
         if st.button(t("OK"), key=f"{runner_key}_ack_error", use_container_width=True):
             runner.reset()
@@ -228,12 +280,51 @@ def _get_whisper_srt_steps():
             generate_whisper_src_srt,
         ),
         ("掃描漏聽的段落並補進原文 SRT", isolated(recover_into_source_srt)),
+        (HALLUCINATION_STEP, isolated(hallucination_check.check_source_srt)),
     ]
     return steps
 
 
+HALLUCINATION_STEP = "檢查可能是幻聽的句子"
+
+
 def _get_missed_speech_steps():
-    return [("掃描漏聽的段落並補進原文 SRT", isolated(recover_into_source_srt))]
+    # The scan changes the source SRT, so check it again afterwards.
+    return [
+        ("掃描漏聽的段落並補進原文 SRT", isolated(recover_into_source_srt)),
+        (HALLUCINATION_STEP, isolated(hallucination_check.check_source_srt)),
+    ]
+
+
+def _hallucination_result():
+    """Lines the check marked as probably made up by Whisper. Marks only."""
+    marked = hallucination_check.read_report()
+    if not marked:
+        return
+    with st.expander(f"⚠ 可能是幻聽：{len(marked)} 句", expanded=False):
+        st.caption(
+            "Whisper 有時會寫出沒人說的字，例如一直重複同一個詞，或在沒聲音的地方冒出字。"
+            "這些句子沒有被改動，翻譯時請對照影片看一下，該刪的刪、該改的改。"
+        )
+        st.dataframe(
+            [
+                {
+                    "時間": srt_time(item["start"])[:8],
+                    "第幾句": item["index"],
+                    "字幕": item["text"],
+                    "原因": "；".join(item["reasons"]),
+                }
+                for item in marked
+            ],
+            hide_index=True,
+            use_container_width=True,
+        )
+        _download_file_button(
+            str(hallucination_check.REVIEW_SRT),
+            "下載這些句子（SRT，可在播放器裡跳到那幾個時間點）",
+            "application/x-subrip",
+            "hallucination.review.srt",
+        )
 
 
 def _missed_speech_result():
@@ -261,17 +352,18 @@ def text_processing_section():
     runner = TaskRunner.get("_text_runner")
 
     with st.container(border=True, key="vl_card_text"):
+        _show_clear_stamp("_text_runner")
         st.markdown(
-            f"""
-        <p style='font-size: 20px;'>
-        {t("This stage includes the following steps:")}
-        <p style='font-size: 20px;'>
-            1. {t("WhisperX word-level transcription")}<br>
-            2. 掃描漏聽的段落並補進原文 SRT<br>
-            3. {t("Download the source SRT and translate it manually")}<br>
-            4. {t("Upload the translated SRT with the same indexes and timestamps")}<br>
-            5. {t("Merging subtitles into the video")}
-        """,
+            step_track(
+                [
+                    t("WhisperX word-level transcription"),
+                    "掃描漏聽的段落並補進原文 SRT",
+                    t("Download the source SRT and translate it manually"),
+                    t("Upload the translated SRT with the same indexes and timestamps"),
+                    t("Merging subtitles into the video"),
+                ],
+                _text_steps_done(),
+            ),
             unsafe_allow_html=True,
         )
 
@@ -286,73 +378,152 @@ def text_processing_section():
             return
 
         if os.path.exists(SUB_VIDEO):
-            st.success(f"字幕影片已完成：{SUB_VIDEO} ({_file_size_mb(SUB_VIDEO):.1f} MB)")
-            if load_key("burn_subtitles"):
-                st.video(SUB_VIDEO)
-            _download_file_button(
-                SUB_VIDEO,
-                "下載字幕影片 MP4",
-                "video/mp4",
-                "output_sub.mp4",
-            )
-            download_subtitle_zip_button(text="下載全部字幕檔 ZIP")
-            with st.expander("重新修改字幕", expanded=False):
-                st.info(
-                    "如果翻譯字幕要重做，可以先下載原文 SRT，"
-                    "再回到上傳翻譯 SRT 的步驟。這不會刪除 Whisper 原文 SRT。"
-                )
-                _download_whisper_source_srt()
-                if st.button(
-                    "回到上傳翻譯 SRT 步驟",
-                    key="reset_manual_subtitle_outputs_from_done",
-                    use_container_width=True,
-                ):
-                    _reset_manual_subtitle_outputs()
-                    st.rerun()
-            _archive_current_output("text_processing")
+            _subtitle_video_done()
             return True
 
         if not os.path.exists(WHISPER_SRC_SRT):
-            if st.button(
-                t("Start Whisper Transcription"),
-                key="whisper_srt_button",
-                use_container_width=True,
-            ):
-                runner.start(_get_whisper_srt_steps())
-                st.rerun()
+            _transcribe_stage(runner)
             return
 
+        if os.path.exists(TRANS_SRT):
+            _burn_subtitles_stage(runner)
+            return
+
+        _translate_stage()
+        _hallucination_result()
+        _missed_speech_result()
+        if st.button(
+            "重新掃描漏聽的段落",
+            key="missed_speech_button",
+            use_container_width=True,
+            help="再掃一次分離後的人聲，把原文 SRT 沒涵蓋到的說話段落補進去。"
+            "掃描後原文 SRT 會變，請重新下載再翻譯。",
+        ):
+            runner.start(_get_missed_speech_steps())
+            st.rerun()
+        _back_to_transcription("text_transcribed")
+
+
+def _has_video() -> bool:
+    try:
+        find_video_files()
+        return True
+    except Exception:
+        return False
+
+
+def _transcribe_stage(runner):
+    if not _has_video():
+        # The video panel on the left is the step to do; keep this one quiet.
+        recognition_language_picker()
+        st.button(
+            "放入影片後才能開始轉錄",
+            key="whisper_srt_button",
+            disabled=True,
+            use_container_width=True,
+        )
+        return
+    with next_step_panel(
+        "transcribe",
+        "聽寫原文字幕",
+        "Whisper 會照影片裡說的語言，一句一句寫下來。",
+    ):
+        language = recognition_language_picker()
+        if st.button(
+            f"用{language}開始轉錄",
+            key="whisper_srt_button",
+            type="primary",
+            use_container_width=True,
+        ):
+            runner.start(_get_whisper_srt_steps())
+            st.rerun()
+
+
+def _translate_stage():
+    with next_step_panel(
+        "translate",
+        "翻譯原文字幕",
+        f"原文 {_srt_count(WHISPER_SRC_SRT)} 句。下載後照編號翻好，"
+        "再把時間軸不變的翻譯 SRT 傳回來。",
+    ):
+        _download_whisper_source_srt(primary=True)
+        uploaded_srt = st.file_uploader(
+            "上傳翻譯好的 SRT",
+            type=["srt"],
+            key="translated_srt_uploader",
+        )
+        if uploaded_srt:
+            try:
+                import_translated_srt(uploaded_srt.getvalue())
+                st.rerun()
+            except SrtValidationError as exc:
+                st.error(str(exc))
+            except UnicodeDecodeError:
+                st.error("上傳的 SRT 必須是 UTF-8 編碼。")
+
+
+def _subtitle_video_done():
+    if load_key("burn_subtitles"):
+        st.video(SUB_VIDEO)
+    with next_step_panel(
+        "sub_done",
+        "字幕影片完成",
+        f"{os.path.basename(SUB_VIDEO)}，{_file_size_mb(SUB_VIDEO):.1f} MB。",
+        tag="破關",
+    ):
+        _download_file_button(
+            SUB_VIDEO, "下載字幕影片 MP4", "video/mp4", "output_sub.mp4", primary=True
+        )
+    download_subtitle_zip_button(text="下載全部字幕檔 ZIP")
+    with st.expander("重新修改字幕", expanded=False):
+        st.info(
+            "如果翻譯字幕要重做，可以先下載原文 SRT，"
+            "再回到上傳翻譯 SRT 的步驟。這不會刪除 Whisper 原文 SRT。"
+        )
         _download_whisper_source_srt()
+        if st.button(
+            "回到上傳翻譯 SRT 步驟",
+            key="reset_manual_subtitle_outputs_from_done",
+            use_container_width=True,
+        ):
+            _reset_manual_subtitle_outputs()
+            st.rerun()
+    _back_to_transcription("text_done")
+    _archive_current_output("text_processing")
 
-        if not os.path.exists(TRANS_SRT):
-            _missed_speech_result()
-            if st.button(
-                "掃描漏聽的段落",
-                key="missed_speech_button",
-                use_container_width=True,
-                help="再掃一次分離後的人聲，把原文 SRT 沒涵蓋到的說話段落補進去。"
-                "掃描後原文 SRT 會變，請重新下載再翻譯。",
-            ):
-                runner.start(_get_missed_speech_steps())
-                st.rerun()
-            st.info("請下載原文 SRT，翻譯完成後上傳同時間軸的翻譯 SRT。")
-            uploaded_srt = st.file_uploader(
-                "上傳翻譯好的 SRT",
-                type=["srt"],
-                key="translated_srt_uploader",
-            )
-            if uploaded_srt:
-                try:
-                    import_translated_srt(uploaded_srt.getvalue())
-                    st.success("翻譯字幕已上傳成功，接下來可以產生字幕影片。")
-                    st.rerun()
-                except SrtValidationError as exc:
-                    st.error(str(exc))
-                except UnicodeDecodeError:
-                    st.error("上傳的 SRT 必須是 UTF-8 編碼。")
-            return
+def _srt_count(path) -> int:
+    return Path(path).read_text(encoding="utf-8-sig").count(" --> ")
 
-        st.success("翻譯字幕已上傳，尚未產生字幕影片。")
+
+def _text_steps_done() -> int:
+    """How many of the five subtitle steps the files on disk show as done."""
+    if os.path.exists(SUB_VIDEO):
+        return 5
+    if os.path.exists(TRANS_SRT):
+        return 4
+    if os.path.exists(WHISPER_SRC_SRT):
+        return 2
+    return 0
+
+
+def _burn_subtitles_stage(runner):
+    """Translation is in: burning it into the video is the only thing left."""
+    with next_step_panel(
+        "burn",
+        "把字幕燒進影片",
+        f"翻譯 {_srt_count(TRANS_SRT)} 句已對上原文的時間軸，按下去就開始輸出。",
+        tag="最後一關",
+    ):
+        if st.button(
+            "產生字幕影片",
+            key="manual_subtitle_video_button",
+            type="primary",
+            use_container_width=True,
+        ):
+            runner.start(_get_manual_subtitle_video_steps())
+            st.rerun()
+    with st.expander("翻譯要改？重新上傳或回到前面的步驟", expanded=False):
+        _download_whisper_source_srt()
         if st.button(
             "重新上傳翻譯 SRT",
             key="reset_uploaded_translation_before_video",
@@ -360,13 +531,7 @@ def text_processing_section():
         ):
             _reset_manual_subtitle_outputs()
             st.rerun()
-        if st.button(
-            "產生字幕影片",
-            key="manual_subtitle_video_button",
-            use_container_width=True,
-        ):
-            runner.start(_get_manual_subtitle_video_steps())
-            st.rerun()
+    _back_to_transcription("text_transcribed")
 
 
 # ─── Audio processing ───
@@ -395,6 +560,7 @@ def audio_processing_section():
     runner = TaskRunner.get("_audio_runner")
 
     with st.container(border=True, key="vl_card_audio"):
+        _show_clear_stamp("_audio_runner")
         st.markdown(
             f"""
         <p style='font-size: 20px;'>
@@ -419,27 +585,44 @@ def audio_processing_section():
             return
 
         if os.path.exists(DUB_VIDEO):
-            st.success(
-                f"配音影片已完成：{DUB_VIDEO} ({_file_size_mb(DUB_VIDEO):.1f} MB)"
-            )
             if load_key("burn_subtitles"):
                 st.video(DUB_VIDEO)
-            _download_file_button(
-                DUB_VIDEO,
-                "下載配音影片 MP4",
-                "video/mp4",
-                "output_dub.mp4",
-            )
+            with next_step_panel(
+                "dub_done",
+                "配音影片完成",
+                f"{os.path.basename(DUB_VIDEO)}，{_file_size_mb(DUB_VIDEO):.1f} MB。",
+                tag="破關",
+            ):
+                _download_file_button(
+                    DUB_VIDEO, "下載配音影片 MP4", "video/mp4", "output_dub.mp4", primary=True
+                )
             if st.button(t("Delete dubbing files"), key="delete_dubbing_files"):
                 delete_dubbing_files()
                 st.rerun()
             _archive_current_output("audio_processing")
-        else:
+            return
+
+        # Dubbing is optional: it gets a (still) panel only once the subtitle
+        # video is out, so it never competes with the main path.
+        if not os.path.exists(SUB_VIDEO):
+            if st.button(t("Start Audio Processing"), key="audio_processing_button"):
+                runner.start(_get_audio_steps())
+                st.rerun()
+            return
+        with next_step_panel(
+            "dub",
+            "幫影片配音",
+            "用翻譯字幕產生配音，再合成到影片裡。不需要配音可以略過。",
+            tag="加分關",
+            now=False,
+        ):
             if st.button(
-                t("Start Audio Processing"), key="audio_processing_button"
+                t("Start Audio Processing"),
+                key="audio_processing_button",
+                type="primary",
+                use_container_width=True,
             ):
-                steps = _get_audio_steps()
-                runner.start(steps)
+                runner.start(_get_audio_steps())
                 st.rerun()
 
 
