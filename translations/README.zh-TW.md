@@ -151,12 +151,18 @@ streamlit run st.py
 </details>
 
 ### Docker
-或者，您可以使用 Docker（需要 CUDA 12.4 和 NVIDIA 驅動版本 >550），參見 [Docker 文檔](/docs/pages/docs/docker.en-US.md)：
+
+請在 [VideoLingo-Gary](https://github.com/Gary9033/VideoLingo-Gary) 專案根目錄，用 Docker Compose v2 擇一啟動。詳見 [Docker 設定與資料保存方式](/docs/pages/docs/docker.en-US.md)。
 
 ```bash
-docker build -t videolingo .
-docker run -d -p 8501:8501 --gpus all videolingo
+# CPU
+docker compose up -d --build
+
+# NVIDIA GPU
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
+
+[http://localhost:8501](http://localhost:8501)
 
 ## APIs
 VideoLingo 支持 OpenAI 格式的 API 和各種 TTS 接口：

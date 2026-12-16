@@ -1,0 +1,19 @@
+services:
+  videolingo:
+    build:
+      context: .
+      args:
+        TORCH_BACKEND: cpu
+    init: true
+    ports:
+      - "127.0.0.1:${VIDEOLINGO_PORT:-8501}:8501"
+    volumes:
+      - type: bind
+        source: ./config.yaml
+        target: /app/config.yaml
+        bind:
+          create_host_path: false
+      - ./output:/app/output
+      - ./history:/app/history
+      - ./runtime:/app/runtime
+      - ./_model_cache:/app/_model_cache

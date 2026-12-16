@@ -1,0 +1,12 @@
+services:
+  videolingo:
+    build:
+      args:
+        TORCH_BACKEND: ${CUDA_BACKEND:-cu128}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

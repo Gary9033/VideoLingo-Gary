@@ -81,8 +81,21 @@ def download_video_section():
         return False
 
 
+def _empty_output_dir():
+    """Keep the directory itself, which can be a Docker bind mount."""
+    if os.path.islink(OUTPUT_DIR):
+        raise OSError("Refusing to clear a symlinked output directory")
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    with os.scandir(OUTPUT_DIR) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path)
+            else:
+                os.unlink(entry.path)
+
+
 def _clear_output():
-    if not _run_exclusive("清除", lambda: shutil.rmtree(OUTPUT_DIR, ignore_errors=True)):
+    if not _run_exclusive("清除", _empty_output_dir):
         st.warning(_busy_message() or "另一個分頁正在處理影片，請稍後再試。")
         return
     sleep(1)
@@ -191,9 +204,7 @@ def _save_upload(uploaded_file):
     def work():
         if list_video_files():
             return  # another tab got there first; keep its video
-        if os.path.exists(OUTPUT_DIR):
-            shutil.rmtree(OUTPUT_DIR)
-        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        _empty_output_dir()
 
         raw_name = uploaded_file.name.replace(' ', '_')
         name, ext = os.path.splitext(raw_name)
