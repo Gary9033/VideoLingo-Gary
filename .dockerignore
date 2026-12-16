@@ -1,0 +1,12 @@
+# Only send runtime sources. config.yaml is mounted when the container starts.
+**
+!requirements.txt
+!st.py
+!export_whisper_srt.py
+!core/**/*.py
+!translations/*.py
+!translations/*.json
+!.streamlit/config.toml
+!docs/logo.svg
+!custom_terms.xlsx
+!LICENSE

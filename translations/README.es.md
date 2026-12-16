@@ -151,12 +151,18 @@ streamlit run st.py
 </details>
 
 ### Docker
-Alternativamente, puedes usar Docker (requiere CUDA 12.4 y versión del controlador NVIDIA >550), consulta la [documentación de Docker](/docs/pages/docs/docker.en-US.md):
+
+Desde la raíz de [VideoLingo-Gary](https://github.com/Gary9033/VideoLingo-Gary), ejecuta uno de estos comandos con Docker Compose v2. Consulta la [guía de Docker](/docs/pages/docs/docker.en-US.md) para configurar la GPU y conservar los archivos.
 
 ```bash
-docker build -t videolingo .
-docker run -d -p 8501:8501 --gpus all videolingo
+# CPU
+docker compose up -d --build
+
+# NVIDIA GPU
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 ```
+
+[http://localhost:8501](http://localhost:8501)
 
 ## APIs
 VideoLingo admite formato de API similar a OpenAI y varias interfaces TTS:
