@@ -129,6 +129,15 @@ LINE_CHARS = {"ja": (18, 26, 30), "zh": (16, 28, 32)}
 LINE_CHARS_SPACED = (40, 70, 84)
 IDEAL_SECONDS = (2.0, 5.0)
 MAX_DURATION = 6.0
+# A line may run past MAX_DURATION only when it holds no proper cut at all:
+# every place inside it falls within a word or before a particle, suffix or
+# auxiliary (神様がいるな…ら, 6.2 s, sung), or is a weak cut (no mark, no gap)
+# leaving a head under MIN_CHARS shown under MIN_DISPLAY
+# (もしも|思い出せなくなっても). Such a line
+# cannot be split well, so it stays whole; any line with a proper cut keeps
+# the 6 s limit as before. MAX_DURATION_HARD bounds even an unbreakable line.
+MAX_DURATION_HARD = 12.0
+HELD_NOTE_MAX = 3.0  # longest held note before a particle; longer is silence
 MIN_CHARS = 6
 READING_CPS = {"ja": 4.0, "zh": 5.0}
 READING_CPS_SPACED = 17.0
@@ -198,8 +207,14 @@ def _compound(morpheme, following_morpheme) -> bool:
     return pos[0] == "動詞" and pos[5].startswith("連用形")  # 開き|具合
 
 
-def _ja_cut_scores(text: str) -> dict[int, tuple[float, bool]]:
-    """Character offset after each morpheme -> (score, needs a pause)."""
+def _ja_cut_scores(
+    text: str, inflections: set[int] | None = None
+) -> dict[int, tuple[float, bool]]:
+    """Character offset after each morpheme -> (score, needs a pause).
+
+    inflections, when given, collects the offsets followed by an auxiliary
+    (はじめ|まして, 楽しかっ|た).
+    """
     try:
         from sudachipy import dictionary, tokenizer
     except ImportError as exc:
@@ -228,6 +243,8 @@ def _ja_cut_scores(text: str) -> dict[int, tuple[float, bool]]:
         pos = morpheme.part_of_speech()
         following_morpheme = morphemes[k + 1]
         following = following_morpheme.part_of_speech()
+        if inflections is not None and following[0] == "助動詞":
+            inflections.add(end)
         surface = morpheme.surface()
         # ね, よ, か, ます, ください
         sentence_end = pos[1] == "終助詞" or polite_end(k) or pos[5].startswith("命令形")
@@ -242,8 +259,12 @@ def _ja_cut_scores(text: str) -> dict[int, tuple[float, bool]]:
             scores[end] = (SCORE_PARTICLE, False)  # 。 or よね stays attached
         elif following[0] == "助詞" and following_morpheme.surface().startswith(("って", "と")):
             scores[end] = (SCORE_SET_PHRASE, False)  # かっこいいな|って思う
-        elif following[1] == "接続助詞" or following[0] == "接尾辞":
-            scores[end] = (SCORE_PARTICLE, False)  # ます|けど, 一|つ
+        elif following[1] == "接続助詞" or following[0] == "接尾辞" or (
+            following[1] == "助動詞語幹"
+            and following_morpheme.surface() == "そう"
+            and pos[5].startswith(("語幹", "連用形"))
+        ):
+            scores[end] = (SCORE_PARTICLE, False)  # ます|けど, 一|つ, 弱|そう, 消え|そう
         elif sentence_end:
             scores[end] = (SCORE_SENTENCE, False)  # ね|では: a new sentence
         elif plain_end and following_morpheme.surface() == "で" and k + 2 < len(
@@ -353,6 +374,8 @@ def _cut_scores(
 ) -> list[float]:
     """Score for ending a subtitle after each token."""
     texts = [token["text"].strip().strip('"') for token in tokens]
+    inflections: set[int] = set()  # offsets before an auxiliary (ja)
+    ends: list[int] = []  # character offset after each token
     if joiner != "" or language not in ("ja", "zh"):
         scores = [
             SCORE_SENTENCE if text.endswith(SENTENCE_PUNCT)
@@ -362,7 +385,11 @@ def _cut_scores(
         ]
     else:
         full_text = "".join(texts)
-        by_end = (_ja_cut_scores if language == "ja" else _zh_cut_scores)(full_text)
+        by_end = (
+            _ja_cut_scores(full_text, inflections)
+            if language == "ja"
+            else _zh_cut_scores(full_text)
+        )
         features = (
             _nlp_features(
                 full_text,
@@ -375,6 +402,7 @@ def _cut_scores(
         scores, position = [], 0
         for index, text in enumerate(texts):
             position += len(text)
+            ends.append(position)
             score, needs_pause = by_end.get(position, (SCORE_IN_WORD, False))
             if needs_pause and _pause_after(tokens, index) < MIN_PAUSE:
                 score = SCORE_PHRASE if score == SCORE_SENTENCE else score
@@ -386,7 +414,22 @@ def _cut_scores(
             scores.append(score)
     for index in range(len(tokens) - 1):
         if scores[index] > SCORE_IN_WORD:
+            # Before a particle, suffix or auxiliary (神|様, 微笑ま|ない,
+            # なくなっ|て) a stretched token is a held note, not a pause: only
+            # a real gap to the next token counts there. A set phrase (-10)
+            # joins two words and may hold a real pause (挟んで|忘れない),
+            # so it keeps the stretch as before. A note is held for at most
+            # HELD_NOTE_MAX: a longer stretch is silence, and what follows
+            # may be said apart (下下 ... 6 s ... 下!), unless it is a mark or
+            # an inflection, which cannot stand alone (楽しかっ ... 8 s ... た).
             pause = _pause_after(tokens, index)
+            gap = max(tokens[index + 1]["start"] - tokens[index]["end"], 0.0)
+            if scores[index] == SCORE_PARTICLE and (
+                pause - gap < HELD_NOTE_MAX
+                or not any(char.isalnum() for char in texts[index + 1])
+                or (ends and ends[index] in inflections)
+            ):
+                pause = gap
             if pause >= PAUSE_BREAK:
                 scores[index] += BONUS_LONG_PAUSE
             elif pause >= MIN_PAUSE:
@@ -424,18 +467,61 @@ def _segment(
             score += PENALTY_UNDER_2S
         return score
 
+    def fragment(first: int, last: int) -> bool:
+        """Too small to stand as a line (もしも, 0.9 s): no proper cut leaves one."""
+        chars = sum(len(text) for text in texts[first : last + 1]) + sep * (last - first)
+        return chars < MIN_CHARS and tokens[last]["end"] - tokens[first]["start"] < MIN_DISPLAY
+
     count = len(tokens)
     best = [float("-inf")] * (count + 1)  # best[i]: tokens[:i] cut into subtitles
     back = [0] * (count + 1)
     best[0] = 0.0
     for last in range(count):
         chars = -sep
+        # A proper cut inside tokens[first:last + 1] makes the line breakable,
+        # unless it is a weak one (no mark, no gap) leaving only a fragment at
+        # the head (もしも|思い出せなくなっても). Heads grow as first falls, so
+        # the rightmost weak cut decides.
+        strong = False
+        weak = None
         for first in range(last, -1, -1):
             chars += len(texts[first]) + sep
-            too_big = chars > hard_limit or tokens[last]["end"] - tokens[first]["start"] > MAX_DURATION
+            if first < last and scores[first] > SCORE_PARTICLE:
+                gap = tokens[first + 1]["start"] - tokens[first]["end"]
+                if scores[first] >= SCORE_CLAUSE or gap >= MIN_PAUSE:
+                    strong = True
+                elif weak is None:
+                    weak = first
+            breakable = strong or (weak is not None and not fragment(first, weak))
+            seconds = tokens[last]["end"] - tokens[first]["start"]
+            # A short line (under 2 s) over the limit only through a held
+            # closing particle or auxiliary (寒くて手が動かないんだ, 1.2 s, then
+            # よ held 6.3 s) stays whole rather than leave the particle alone.
+            held_tail = (
+                first < last
+                and scores[last - 1] <= SCORE_PARTICLE
+                and tokens[last - 1]["end"] - tokens[first]["start"] <= IDEAL_SECONDS[0]
+            )
+            too_big = chars > hard_limit or seconds > MAX_DURATION_HARD or (
+                seconds > MAX_DURATION and breakable and not held_tail
+            )
             if too_big and first < last:
                 break
             if best[first] == float("-inf"):
+                continue
+            if seconds > MAX_DURATION and first < last and (
+                # A line kept whole past the limit must be a whole unit
+                # itself, not begin or end inside a word (撮っ|ていいですか?).
+                (first > 0 and scores[first - 1] <= SCORE_PARTICLE)
+                or (last + 1 < count and scores[last] <= SCORE_PARTICLE)
+                # Over the limit only through a closing mark that absorbed
+                # the silence after it (嘘ですか + an 8.6 s "?"): cut the mark
+                # off as before; _flush_block puts it back on this line.
+                or (
+                    not any(char.isalnum() for char in texts[last])
+                    and tokens[last - 1]["end"] - tokens[first]["start"] <= MAX_DURATION
+                )
+            ):
                 continue
             total = best[first] + piece_score(first, last, chars)
             if total > best[last + 1]:
