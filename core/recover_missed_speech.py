@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from core import missed_speech_merge
 from core.manual_subtitle import (
     WHISPER_SRC_SRT, polish_timing, read_srt, srt_time, write_timed_srt,
 )
@@ -41,13 +42,24 @@ class Heard:
     closing: str = ""  # the closing phrase (pattern) this line consists of
     second: str | None = None  # what the second listen heard, None if there was none
     dropped: bool = False
+    probability: float = 0.0  # mean of its words
+    replaced_by: str = ""  # the wording two hearings with more audio agree on
+    origin: str = ""  # "added" or "corrected" by those hearings
 
     @property
     def kept_closing(self):
-        return self.second is not None and not self.dropped
+        return self.second is not None and self.used
+
+    @property
+    def used(self):
+        return not self.dropped and not self.replaced_by
 
     @property
     def outcome(self):
+        if self.replaced_by:
+            return f"換成「{self.replaced_by}」：多聽前後文兩次都是這樣"
+        if self.origin:
+            return "新增：多聽前後文兩次都有" if self.origin == "added" else "修正後的句子"
         if self.dropped:
             return "捨棄：再聽一次沒有這句結尾語"
         if self.kept_closing:
@@ -139,6 +151,65 @@ def _check_closings(heard, patterns, duration, listen):
         )
 
 
+def _with_more_audio(lines, words_with_margin, window, before, after, regions, patterns, duration):
+    """The lines of one window after missed_speech_merge, as Heard. Replaced
+    ones stay in the list, marked, for the report."""
+    def trusted(word):
+        return (
+            word.start >= duration - CLOSING_SECONDS
+            or _closing_phrase(word.segment.text, patterns) is None
+        )
+
+    sources = {}
+    first = []
+    for heard in lines:
+        if heard.used:
+            line = missed_speech_merge.Line(
+                heard.start, heard.end, heard.text, heard.probability,
+                fixed=bool(heard.closing) and not heard.kept_closing,
+                suspect=heard.kept_closing,
+            )
+            sources[id(line)] = heard
+            first.append(line)
+    merged = missed_speech_merge.merge(
+        first, words_with_margin, window, before, after,
+        clean=lambda text: re.sub(
+            r"^[\s、。,.]+|[\s、。,.]+$", "", collapse_repetitions(strip_broken_chars(text))
+        ),
+        has_speech=lambda a, b: any(min(b, y) - max(a, x) >= 0.15 for x, y in regions),
+        trusted=trusted,
+    )
+    result = [heard for heard in lines if not heard.used]
+    for line in merged:
+        if id(line) in sources:
+            result.append(sources[id(line)])
+            continue
+        for old in line.replaces:
+            old = sources[id(old)]
+            old.replaced_by = f"{old.replaced_by} {line.text}".strip()
+            if not any(old is heard for heard in result):
+                result.append(old)
+        result.append(Heard(
+            line.start, line.end, line.text, lines[0].gap if lines else window,
+            line.segment.no_speech_prob, line.segment.avg_logprob, line.segment.compression_ratio,
+            probability=line.probability, origin="corrected" if line.replaces else "added",
+        ))
+    return sorted(result, key=lambda heard: heard.start)
+
+
+def _neighbours(subtitles, left, right):
+    """The text of the subtitles just before and just after a gap."""
+    before = after = ""
+    for block in subtitles:
+        start, end = map(_seconds, block.timestamp.split(" --> "))
+        if end <= left + 0.3:
+            before = block.text
+        elif start >= right - 0.3:
+            after = block.text
+            break
+    return before, after
+
+
 def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION, align=True):
     """Transcribe speech the source SRT does not cover.
 
@@ -204,14 +275,24 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
             )
             return segments
 
+        duration = len(audio) / rate
+
+        def listen(begin, stop):
+            return " ".join(
+                segment.text.strip() for segment in transcribe(begin, stop)
+                if segment.avg_logprob >= -1
+            )
+
         for index, (left, right, regions) in enumerate(gaps, 1):
             print(f"補轉 {index}/{len(gaps)} · {srt_time(left)} → {srt_time(right)}", flush=True)
+            before, after = _neighbours(subtitles, left, right)
             # Keep neighbouring lines out of the prompt and bound each inference.
             cursor = left
             while cursor < right:
                 stop = min(cursor + 28, right)
                 if any(min(stop, b) - max(cursor, a) >= 0.6 for a, b in regions):
                     offset = round(cursor * rate) / rate
+                    lines = []
                     for segment in transcribe(cursor, stop):
                         a = max(cursor, offset + segment.start)
                         b = min(stop, offset + segment.end)
@@ -220,20 +301,36 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
                             continue
                         if not any(min(b, y) - max(a, x) >= 0.15 for x, y in regions):
                             continue
-                        heard.append(Heard(
+                        lines.append(Heard(
                             a, b, text, (left, right), segment.no_speech_prob,
                             segment.avg_logprob, segment.compression_ratio,
+                            probability=sum(w.probability for w in segment.words or [])
+                            / max(len(segment.words or []), 1),
                         ))
+                    _check_closings(lines, patterns, duration, listen)
+
+                    def words_with_margin(margin, cursor=cursor, stop=stop):
+                        begin = round(max(0.0, cursor - margin) * rate) / rate
+                        return [
+                            missed_speech_merge.Word(
+                                begin + word.start, begin + word.end, word.word, word.probability, segment,
+                            )
+                            for segment in transcribe(begin, min(duration, stop + margin))
+                            if segment.avg_logprob >= -1
+                            for word in segment.words or []
+                        ]
+
+                    lines = _with_more_audio(
+                        lines, words_with_margin, (cursor, stop),
+                        before if cursor == left else "", after if stop == right else "",
+                        regions, patterns, duration,
+                    )
+                    for line in lines:
+                        line.gap = (left, right)
+                    heard += lines
                 cursor = stop
-        _check_closings(
-            heard, patterns, len(audio) / rate,
-            lambda begin, stop: " ".join(
-                segment.text.strip() for segment in transcribe(begin, stop)
-                if segment.avg_logprob >= -1
-            ),
-        )
         del model
-        kept = [line for line in heard if not line.dropped]
+        kept = [line for line in heard if line.used]
         report = [
             (srt_time(left), srt_time(right), sum(line.gap == (left, right) for line in kept))
             for left, right, _ in gaps
@@ -369,6 +466,10 @@ def recover(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECIS
     write_report(suggestions, report, heard)
     if dropped := sum(line.dropped for line in heard):
         print(f"捨棄 {dropped} 句再聽一次就消失的結尾語，記錄在 {LINES_CSV}。", flush=True)
+    corrected = sum(bool(line.replaced_by) for line in heard)
+    added = sum(line.origin == "added" for line in heard)
+    if corrected or added:
+        print(f"多聽前後文：修正 {corrected} 句、新增 {added} 句，記錄在 {LINES_CSV}。", flush=True)
     if insert:
         insert_into_srt(suggestions)
         print(f"完成。已把 {len(suggestions)} 句補進 {WHISPER_SRC_SRT}。", flush=True)
