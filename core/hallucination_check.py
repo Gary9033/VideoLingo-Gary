@@ -12,6 +12,9 @@ separate made-up lines from real ones there:
 - "チャンネル登録お願いします" / "ありがとうございました" were really said at the
   end of the video.
   So both are weak signals: a line needs two of them to be marked.
+- The missed-speech scan listens again to a closing phrase it hears before the
+  last minute and drops it if it is gone (config.yaml: closing_phrases). One it
+  heard twice stays in the SRT and is a strong signal here.
 - Whisper's avg_logprob barely differed between good and bad lines: unused.
 
 In the app, check_source_srt() runs after transcription and the missed-speech
@@ -170,6 +173,7 @@ def check_lines(
     language: str,
     words: list[dict] | None = None,
     vocal: VocalLevel | None = None,
+    kept_closings: list[dict] = (),
 ) -> list[Flag]:
     phrases = [re.compile(p, re.IGNORECASE) for p in STOCK_PHRASES.get(language, [])]
     levels = [vocal.db(start, end) for _, start, end, _ in lines] if vocal else []
@@ -189,6 +193,12 @@ def check_lines(
             flag.strong.append(
                 f"這段幾乎沒有人聲（{levels[n]:.0f} dB，整支影片說話時約 {median_level:.0f} dB）"
             )
+
+        if any(
+            kept["text"] == text and kept["start"] < end and start < kept["end"]
+            for kept in kept_closings
+        ):
+            flag.strong.append("影片中段的結尾語，再聽一次還是這句，請確認是不是真的有說")
 
         if any(p.search(text) for p in phrases):
             flag.weak.append("常見的幻聽句型")
@@ -230,6 +240,7 @@ def write_review_srt(flags: list[Flag], path: Path) -> None:
 
 def check_source_srt() -> int:
     """Main-flow step: mark suspect lines of the source SRT. Changes nothing in it."""
+    from core.recover_missed_speech import read_kept_closings
     from core.utils import load_key
 
     if not WHISPER_SRC_SRT.is_file():
@@ -237,7 +248,8 @@ def check_source_srt() -> int:
     words, language = load_whisper_words(WHISPER_RESULT) if WHISPER_RESULT.is_file() else ([], None)
     language = language or load_key("whisper.detected_language") or load_key("whisper.language")
     vocal = VocalLevel(VOCAL_AUDIO) if VOCAL_AUDIO.is_file() else None
-    marked = [f for f in check_lines(read_lines(WHISPER_SRC_SRT), language, words, vocal) if f.marked]
+    flags = check_lines(read_lines(WHISPER_SRC_SRT), language, words, vocal, read_kept_closings())
+    marked = [f for f in flags if f.marked]
 
     REPORT_JSON.parent.mkdir(parents=True, exist_ok=True)
     REPORT_JSON.write_text(

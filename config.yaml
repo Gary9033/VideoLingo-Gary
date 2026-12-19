@@ -37,6 +37,28 @@ whisper:
   # ElevenLabs API key (experimental)
   elevenlabs_api_key: 'your_elevenlabs_api_key'
 
+# *Closing phrases Whisper tends to invent over singing or noise. When the missed-speech scan hears a whole
+# line like one of these before the last minute of the video, it listens again with the speech around it,
+# and leaves the line out if the phrase is gone. Regular expressions; lines of the main transcription are not affected.
+closing_phrases:
+  ja:
+    - '(最後まで)?ご(視聴|清聴)(いただき|頂き)?(まして)?、?(誠に|本当に)?ありがとうございま(した|す)'
+    - 'チャンネル登録.*'
+    - '高評価.*'
+    - '字幕は.*'
+    - '次回予告.*'
+  zh:
+    - '(感谢|感謝|谢谢|謝謝)(您的|你的|大家的?)?(观看|觀看|收看|收听|收聽)'
+    - '(请|請)不吝(点赞|點贊|點讚).*'
+    - '字幕由.*提供'
+  en:
+    - '(thanks|thank you)( so much| very much)? for watching'
+    - '(please )?subscribe.*'
+    - 'subtitles by .*'
+  ko:
+    - '시청(해 ?주셔서)? ?감사합니다'
+    - '구독.*'
+
 # Whether to burn subtitles into the video
 burn_subtitles: true
 

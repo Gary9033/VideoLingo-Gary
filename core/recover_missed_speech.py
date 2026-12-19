@@ -2,6 +2,9 @@
 
 import argparse
 import csv
+import json
+import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from core.manual_subtitle import (
@@ -15,6 +18,41 @@ DEFAULT_GPU_PRECISION = "int8_float32"
 REPORT_DIR = Path("output/log/missed_speech")
 REVIEW_SRT = REPORT_DIR / "missed_speech.review.srt"
 REPORT_CSV = REPORT_DIR / "missed_speech.csv"
+# Every line the scan heard, with Whisper's scores and what became of it.
+LINES_CSV = REPORT_DIR / "missed_speech.lines.csv"
+# Closing phrases that were heard twice and kept: hallucination_check marks them.
+KEPT_CLOSINGS_JSON = REPORT_DIR / "kept_closings.json"
+
+CLOSING_SECONDS = 60  # a closing phrase this near the end of the video is normal
+RELISTEN_MARGIN = 6  # seconds of audio added on both sides for the second listen
+
+
+@dataclass
+class Heard:
+    """A line the scan heard in a subtitle gap."""
+
+    start: float
+    end: float
+    text: str
+    gap: tuple
+    no_speech_prob: float
+    avg_logprob: float
+    compression_ratio: float
+    closing: str = ""  # the closing phrase (pattern) this line consists of
+    second: str | None = None  # what the second listen heard, None if there was none
+    dropped: bool = False
+
+    @property
+    def kept_closing(self):
+        return self.second is not None and not self.dropped
+
+    @property
+    def outcome(self):
+        if self.dropped:
+            return "捨棄：再聽一次沒有這句結尾語"
+        if self.kept_closing:
+            return "保留，請確認：再聽一次還是這句結尾語"
+        return "保留：影片結尾的結尾語" if self.closing else "保留"
 
 
 def _seconds(timestamp):
@@ -45,11 +83,68 @@ def _find_gaps(subtitles, speech, start, end):
             break
 
 
+def _closing_patterns(language):
+    """The closing phrases of config.yaml for this language, compiled."""
+    try:
+        phrases = (load_key("closing_phrases") or {}).get(language) or []
+    except KeyError:  # a config.yaml from before this setting
+        return []
+    patterns = []
+    for phrase in phrases:
+        try:
+            patterns.append(re.compile(str(phrase), re.IGNORECASE))
+        except re.error as error:
+            print(f"略過 config.yaml 裡寫錯的結尾語「{phrase}」：{error}", flush=True)
+    return patterns
+
+
+def _spellings(text):
+    """The line without outer punctuation, with and without its spaces."""
+    text = re.sub(r"^[\W_]+|[\W_]+$", "", text)
+    return text, re.sub(r"\s+", "", text)
+
+
+def _closing_phrase(text, patterns):
+    """The pattern the whole line matches, or None."""
+    for pattern in patterns:
+        if any(pattern.fullmatch(spelling) for spelling in _spellings(text)):
+            return pattern
+    return None
+
+
+def _check_closings(heard, patterns, duration, listen):
+    """Listen again to closing phrases heard before the end of the video.
+
+    Whisper writes ご視聴ありがとうございました over singing it cannot make out,
+    as sure of it as of real lines: its scores do not tell the two apart. With
+    the speech around it in the audio, all 9 made-up ones in two street-live
+    videos turned into something else, while the チャンネル登録 really said at
+    the end was heard again. What the second listen heard instead is only
+    reported, not used: some of it was made up as well.
+    """
+    for line in heard:
+        pattern = _closing_phrase(line.text, patterns)
+        if pattern is None:
+            continue
+        line.closing = pattern.pattern
+        if line.start >= duration - CLOSING_SECONDS:
+            continue
+        line.second = listen(
+            max(0.0, line.start - RELISTEN_MARGIN), min(duration, line.end + RELISTEN_MARGIN)
+        )
+        line.dropped = not any(pattern.search(spelling) for spelling in _spellings(line.second))
+        print(
+            f"再聽一次 {srt_time(line.start)}「{line.text}」：{'捨棄' if line.dropped else '保留，請確認'}",
+            flush=True,
+        )
+
+
 def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION, align=True):
     """Transcribe speech the source SRT does not cover.
 
-    Returns (suggestions, report): suggestions are (start, end, text) tuples,
-    report rows are (gap start, gap end, suggestion count).
+    Returns (suggestions, report, heard): suggestions are (start, end, text)
+    tuples, report rows are (gap start, gap end, suggestion count), heard is
+    every line as a Heard, those left out of the suggestions included.
     """
     import ctranslate2
     from faster_whisper import WhisperModel
@@ -81,7 +176,8 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
     ]
     gaps = list(_find_gaps(subtitles, speech, start, end))
     print(f"找到 {len(gaps)} 段待補轉空窗。", flush=True)
-    suggestions, report, windows = [], [], []
+    suggestions, report, heard = [], [], []
+    patterns = _closing_patterns(language or load_key("whisper.detected_language"))
     if gaps:
         if device == "auto":
             device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
@@ -98,23 +194,25 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
             download_root=str(model_dir),
             local_files_only=True,
         )
+
+        def transcribe(begin, stop):
+            segments, _ = model.transcribe(
+                audio[round(begin * rate):round(stop * rate)], language=language,
+                beam_size=4, vad_filter=False, condition_on_previous_text=False,
+                no_repeat_ngram_size=10,
+                word_timestamps=True,
+            )
+            return segments
+
         for index, (left, right, regions) in enumerate(gaps, 1):
             print(f"補轉 {index}/{len(gaps)} · {srt_time(left)} → {srt_time(right)}", flush=True)
-            count = 0
             # Keep neighbouring lines out of the prompt and bound each inference.
             cursor = left
             while cursor < right:
                 stop = min(cursor + 28, right)
                 if any(min(stop, b) - max(cursor, a) >= 0.6 for a, b in regions):
-                    sample = round(cursor * rate)
-                    offset = sample / rate
-                    segments, _ = model.transcribe(
-                        audio[sample:round(stop * rate)], language=language,
-                        beam_size=4, vad_filter=False, condition_on_previous_text=False,
-                        no_repeat_ngram_size=10,
-                        word_timestamps=True,
-                    )
-                    for segment in segments:
+                    offset = round(cursor * rate) / rate
+                    for segment in transcribe(cursor, stop):
                         a = max(cursor, offset + segment.start)
                         b = min(stop, offset + segment.end)
                         text = collapse_repetitions(strip_broken_chars(segment.text)).strip()
@@ -122,18 +220,33 @@ def scan(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION
                             continue
                         if not any(min(b, y) - max(a, x) >= 0.15 for x, y in regions):
                             continue
-                        suggestions.append((a, b, text))
-                        windows.append((left, right))
-                        count += 1
+                        heard.append(Heard(
+                            a, b, text, (left, right), segment.no_speech_prob,
+                            segment.avg_logprob, segment.compression_ratio,
+                        ))
                 cursor = stop
-            report.append((srt_time(left), srt_time(right), count))
+        _check_closings(
+            heard, patterns, len(audio) / rate,
+            lambda begin, stop: " ".join(
+                segment.text.strip() for segment in transcribe(begin, stop)
+                if segment.avg_logprob >= -1
+            ),
+        )
         del model
+        kept = [line for line in heard if not line.dropped]
+        report = [
+            (srt_time(left), srt_time(right), sum(line.gap == (left, right) for line in kept))
+            for left, right, _ in gaps
+        ]
+        suggestions = [(line.start, line.end, line.text) for line in kept]
         if align and suggestions:
             suggestions = _align(
-                suggestions, windows, audio,
+                suggestions, [line.gap for line in kept], audio,
                 language or load_key("whisper.detected_language"), device,
             )
-    return suggestions, report
+            for line, (a, b, _) in zip(kept, suggestions):
+                line.start, line.end = a, b
+    return suggestions, report, heard
 
 
 ALIGN_SLACK = 0.5  # seconds an aligned edge may move outside the Whisper guess
@@ -181,7 +294,48 @@ def _align(suggestions, windows, audio, language, device):
     return aligned
 
 
-def write_report(suggestions, report):
+def _write_heard(heard):
+    with LINES_CSV.open("w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow((
+            "開始", "結束", "字幕", "結果", "再聽一次聽到的內容",
+            "no_speech_prob", "avg_logprob", "compression_ratio",
+        ))
+        for line in heard:
+            writer.writerow((
+                srt_time(line.start), srt_time(line.end), line.text, line.outcome, line.second or "",
+                f"{line.no_speech_prob:.2f}", f"{line.avg_logprob:.2f}", f"{line.compression_ratio:.2f}",
+            ))
+    # Added to, not replaced: a second scan no longer hears what the first one
+    # put in the SRT. A line that is not in the SRT any more marks nothing.
+    kept = read_kept_closings()
+    kept += [line for line in (
+        {"start": line.start, "end": line.end, "text": _source_text(line.text)}
+        for line in heard if line.kept_closing
+    ) if line not in kept]
+    if kept:
+        KEPT_CLOSINGS_JSON.write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def read_kept_closings():
+    """Closing phrases kept before the end of the video: start, end, text."""
+    try:
+        return json.loads(KEPT_CLOSINGS_JSON.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def _source_text(text):
+    """The text as it is written in the source SRT."""
+    from core.utils.chinese_conversion import (
+        should_convert_source_to_traditional,
+        to_traditional_chinese,
+    )
+
+    return to_traditional_chinese(text) if should_convert_source_to_traditional() else text
+
+
+def write_report(suggestions, report, heard=()):
     """Save this run's suggestions and gap list, replacing the previous run's."""
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     REVIEW_SRT.unlink(missing_ok=True)
@@ -193,19 +347,14 @@ def write_report(suggestions, report):
         writer = csv.writer(file)
         writer.writerow(("空窗開始", "空窗結束", "待確認字幕數"))
         writer.writerows(report)
+    _write_heard(heard)
 
 
 def insert_into_srt(suggestions, path=WHISPER_SRC_SRT):
     """Merge suggestions into the source SRT in time order and renumber it."""
     if not suggestions:
         return 0
-    from core.utils.chinese_conversion import (
-        should_convert_source_to_traditional,
-        to_traditional_chinese,
-    )
-
-    if should_convert_source_to_traditional():
-        suggestions = [(a, b, to_traditional_chinese(text)) for a, b, text in suggestions]
+    suggestions = [(a, b, _source_text(text)) for a, b, text in suggestions]
     blocks = [
         (*map(_seconds, block.timestamp.split(" --> ")), block.text)
         for block in read_srt(path)
@@ -216,8 +365,10 @@ def insert_into_srt(suggestions, path=WHISPER_SRC_SRT):
 
 
 def recover(start=0.0, end=None, device="auto", gpu_precision=DEFAULT_GPU_PRECISION, insert=False):
-    suggestions, report = scan(start, end, device, gpu_precision)
-    write_report(suggestions, report)
+    suggestions, report, heard = scan(start, end, device, gpu_precision)
+    write_report(suggestions, report, heard)
+    if dropped := sum(line.dropped for line in heard):
+        print(f"捨棄 {dropped} 句再聽一次就消失的結尾語，記錄在 {LINES_CSV}。", flush=True)
     if insert:
         insert_into_srt(suggestions)
         print(f"完成。已把 {len(suggestions)} 句補進 {WHISPER_SRC_SRT}。", flush=True)
